@@ -172,8 +172,13 @@ def twse_etf_list():
     j = get_json(f"{TWSE}/ETF/list?response=json")
     out = {}
     for r in j.get("data", []):
-        out[r[1].strip()] = {"name": r[2].strip(), "listed": roc_to_ymd(r[0]), "issuer": r[3].strip(),
-                             "index": (r[4] or "").strip()}
+        # 加掛外幣的 ETF 會寫成「006205(新臺幣)<br>00625K(人民幣)」，拆成兩檔
+        codes = [re.sub(r"[（(].*$", "", strip(x)).strip() for x in re.split(r"<br\s*/?>", r[1])]
+        nms = [re.sub(r"[（(][^（()）]*幣[^（()）]*[)）]$|[（(]美元[)）]$", "", strip(x)).strip() for x in re.split(r"<br\s*/?>", r[2])]
+        for i, c in enumerate(codes):
+            if c:
+                out[c] = {"name": nms[i] if i < len(nms) else nms[0], "listed": roc_to_ymd(r[0]), "issuer": r[3].strip(),
+                          "index": (r[4] or "").strip()}
     return out
 
 
@@ -343,7 +348,8 @@ def _selected(sel, name):
 
 
 def _soup(resp):
-    return BeautifulSoup(resp.content, "lxml")
+    # 公會網頁為 UTF-8；交給 bs4 猜編碼會誤判成 latin-1（中文變亂碼），所以明確解碼
+    return BeautifulSoup(resp.content.decode("utf-8", errors="replace"), "lxml")
 
 
 def _big_table(soup):
@@ -351,21 +357,35 @@ def _big_table(soup):
     return max(tbls, key=lambda t: len(t.find_all("tr"))) if tbls else None
 
 
-def sitca_top10_open():
+def sitca_top10_open(ym=None):
+    """開啟查詢頁；ym 不是預設月份時，先送一次「換月份」的 AutoPostBack 取得該月份的表單狀態。"""
     soup = _soup(http(SITCA_TOP10))
     hidden, sel = _form(soup)
     months = [v for v, _, _ in sel.get("ddlQ_YM", [])]
     classes = [v for v, _, _ in sel.get("ddlQ_Class", [])]
+    if ym and _selected(sel, "ddlQ_YM") != ym:
+        data = dict(hidden)
+        data.update({P + "ddlQ_YM": ym, P + "rdo1": "rbClass", P + "ddlQ_Class": _selected(sel, "ddlQ_Class"),
+                     P + "ddlQ_Comid": _selected(sel, "ddlQ_Comid"), P + "ddlQ_Comid1": _selected(sel, "ddlQ_Comid1"),
+                     P + "ddlQ_Class1": "", "__EVENTTARGET": P + "ddlQ_YM"})
+        soup = _soup(http(SITCA_TOP10, method="POST", data=data, timeout=180))
+        hidden, sel = _form(soup)
+        if _selected(sel, "ddlQ_YM") != ym:
+            raise RuntimeError(f"公會查詢頁無法切換到 {ym}")
     return hidden, sel, months, classes
 
 
 def sitca_top10(hidden, sel, ym, cls):
-    """{基金名稱: [[名次, 標的種類, 標的代號, 標的名稱, 占淨值%]]}"""
+    """{基金名稱: [[名次, 標的種類, 標的代號, 標的名稱, 占淨值%]]}；回應的月份／類型與要求不符就 raise。"""
     data = dict(hidden)
     data.update({P + "ddlQ_YM": ym, P + "rdo1": "rbClass", P + "ddlQ_Class": cls,
                  P + "ddlQ_Comid": _selected(sel, "ddlQ_Comid"), P + "ddlQ_Comid1": _selected(sel, "ddlQ_Comid1"),
                  P + "ddlQ_Class1": "", P + "BtnQuery": "查詢"})
+    data.pop("__EVENTTARGET", None)
     soup = _soup(http(SITCA_TOP10, method="POST", data=data, timeout=180))
+    _, sel2 = _form(soup)
+    if _selected(sel2, "ddlQ_YM") != ym or _selected(sel2, "ddlQ_Class") != cls:
+        raise RuntimeError(f"回應為 {_selected(sel2, 'ddlQ_YM')}/{_selected(sel2, 'ddlQ_Class')}，與要求 {ym}/{cls} 不符")
     tbl = _big_table(soup)
     out, cur = {}, None
     if not tbl:

@@ -50,6 +50,7 @@ jobs:
             case "$MSG" in
               *"[full]"*) MODE="full" ;;
               *"[probe]"*) MODE="probe" ;;
+              *"[mid]"*) MODE="mid" ;;
               *"[light]"*) MODE="light" ;;
             esac
           fi
@@ -64,6 +65,7 @@ jobs:
           case "${{ steps.mode.outputs.mode }}" in
             light) LIGHT=1 python fetch/run.py ;;
             probe) BACKFILL_DAYS=12 MARGIN_DAYS=12 HOLD_MONTHS=2 SPEC_LIMIT=10 python fetch/run.py ;;
+            mid)   MAX_MINUTES=75 HOLD_MONTHS=4 python fetch/run.py ;;
             *)     MAX_MINUTES=300 python fetch/run.py ;;
           esac
 

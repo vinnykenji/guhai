@@ -291,6 +291,11 @@ def step_sitca():
                 break
             data = {} if (ym == latest and info.get("done")) else (load(f"hold/{ym}.json", {}) or {})
             done_cls = set() if (ym == latest and info.get("done")) else set(info.get("cls", []))
+            try:
+                hidden, sel, _, _ = S.sitca_top10_open(ym)
+            except Exception as e:  # noqa: BLE001
+                print("  sitca open", ym, e)
+                continue
             for cls in classes:
                 if cls in done_cls:
                     continue

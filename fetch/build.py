@@ -152,6 +152,26 @@ def load_series():
             have["nav"] = have["nav"] or d
             for code, v in day["nav"].items():
                 navs[code].append([d] + v)
+    meta = load("etf/meta.json", {}) or {}
+    mis = (load("etf/mis.json", {}) or {}).get("nav", {})
+    for code, e in meta.items():
+        if S[code]["d"] or not latest:
+            if code not in names and S[code]["d"]:
+                names[code] = [e.get("name", code), e.get("m", "L")]
+            continue
+        v = mis.get(code) or (navs.get(code) or [[None] * 6])[-1][1:]
+        p = (v[1] or v[4] or v[2]) if v else None
+        if not p:
+            del S[code]
+            continue
+        s = S[code]
+        s["d"].append(latest)
+        for k in ("o", "h", "l", "c"):
+            s[k].append(p)
+        for k, val in (("v", 0), ("val", 0), ("chg", None), ("f", None), ("t", None), ("dl", None), ("mg", None), ("ms", None)):
+            s[k].append(val)
+        market[code] = e.get("m", "L")
+        names[code] = [e.get("name", code), market[code]]
     return days, latest, S, market, names, oshares, pe, navs, have
 
 
@@ -343,26 +363,45 @@ def norm_name(n):
     return n.replace("臺", "台").upper()
 
 
-def build_name_map(meta, fee):
-    by_norm, uid2code = {}, {}
+def build_name_map(meta, fee, hold_names):
+    """回傳 (公會基金名稱 -> ETF 代號, 統編 -> 代號)。
+    順序：統編直接對應（上市）→ 正規化名稱完全相同 → 同投信、尚未被對應者之間一對一模糊比對。"""
+    uid2code, by_norm = {}, {}
     for c, e in meta.items():
         if e.get("uid"):
             uid2code[e["uid"]] = c
+    fee_names = (fee or {}).get("names", {})
+    fee_rows = (fee or {}).get("rows", {})
+    for uid, c in uid2code.items():
+        if uid in fee_names:
+            by_norm[norm_name(fee_names[uid])] = c
+    for c, e in meta.items():
         for nm in (e.get("full"), (e.get("spec") or {}).get("fullname")):
             if nm:
                 by_norm.setdefault(norm_name(nm), c)
-    for uid, nm in (fee or {}).get("names", {}).items():
-        if uid in uid2code:
-            by_norm[norm_name(nm)] = uid2code[uid]
-    keys = list(by_norm)
-
-    def find(nm):
+    is_etf_cls = lambda uid: str(fee_rows.get(uid, {}).get("cls", "")).startswith(("AH", "AL"))  # noqa: E731
+    cand = set(hold_names) | {nm for uid, nm in fee_names.items() if is_etf_cls(uid)}
+    name2code, used = {}, set()
+    for nm in cand:
+        c = by_norm.get(norm_name(nm))
+        if c:
+            name2code[nm] = c
+            used.add(c)
+    free_codes = {k: c for k, c in by_norm.items() if c not in used}
+    pairs = []
+    for nm in cand - set(name2code):
         k = norm_name(nm)
-        if k in by_norm:
-            return by_norm[k]
-        hit = difflib.get_close_matches(k, keys, n=1, cutoff=0.86)
-        return by_norm[hit[0]] if hit else None
-    return find, uid2code
+        for k2, c in free_codes.items():
+            if k[:2] != k2[:2]:
+                continue
+            r = difflib.SequenceMatcher(None, k, k2).ratio()
+            if r >= 0.84:
+                pairs.append((r, nm, c))
+    for r, nm, c in sorted(pairs, reverse=True):
+        if nm not in name2code and c not in used:
+            name2code[nm] = c
+            used.add(c)
+    return name2code, uid2code
 
 
 def main():
@@ -387,9 +426,9 @@ def main():
     stock_div = load("fund/div.json", {}) or {}
     status = load("status.json", {}) or {}
 
-    # 宇宙：最近 5 個交易日內有成交者
+    # 宇宙：個股＝最近 5 個交易日內有成交；ETF＝清單上全部（久未成交者沿用最後成交價）
     recent = set(days[-5:])
-    universe = sorted(c for c, s in S.items() if s["d"] and s["d"][-1] in recent and c in names)
+    universe = sorted(c for c, s in S.items() if s["d"] and c in names and (s["d"][-1] in recent or c in meta))
     etf_codes = [c for c in universe if c in meta]
     etf_set = set(etf_codes)
 
@@ -540,20 +579,20 @@ def main():
     # ---------------- ETF ----------------
     fee_year = ld.year - 1
     fee = load(f"etf/fee_{fee_year}.json") or load(f"etf/fee_{fee_year - 1}.json")
-    find_code, uid2code = build_name_map(meta, fee)
+    hold_idx = load("hold/index.json", {}) or {}
+    hold_data = {ym: (load(f"hold/{ym}.json", {}) or {}) for ym in sorted(hold_idx)}
+    name2code, uid2code = build_name_map(meta, fee, {n for d in hold_data.values() for n in d})
     fee_by_code = {}
     if fee:
         for uid, v in fee["rows"].items():
-            c = uid2code.get(uid) or find_code(fee["names"].get(uid, ""))
-            if c:
+            c = uid2code.get(uid) or name2code.get(fee["names"].get(uid, ""))
+            if c and c not in fee_by_code:
                 fee_by_code[c] = v
-    hold_idx = load("hold/index.json", {}) or {}
     holds = defaultdict(dict)   # code -> {ym: rows}
     unmatched = set()
-    for ym in sorted(hold_idx):
-        data = load(f"hold/{ym}.json", {}) or {}
+    for ym, data in hold_data.items():
         for fname, rws in data.items():
-            c = find_code(fname)
+            c = name2code.get(fname)
             if c and c in etf_set:
                 holds[c][ym] = sorted(rws, key=lambda r: r[0])[:10]
             elif ym == max(hold_idx):
