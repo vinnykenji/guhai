@@ -1,7 +1,7 @@
 """每日更新主流程：先把「最新交易日」補齊，再更新 ETF／基本面／公會／集保，最後在時間預算內回補歷史。
 
 環境變數：
-  BACKFILL_DAYS   行情要回補的日曆天數（預設 1900，約 5.2 年）
+  BACKFILL_DAYS   行情要回補的日曆天數（預設 3720，約 10.2 年）
   FULL_DAYS       完整 OHLC＋三大法人的日曆天數（預設 800）；更早的只存精簡收盤，供長期含息報酬用
   MARGIN_DAYS     融資融券回補的日曆天數（預設 90）
   HOLD_MONTHS     公會前十大持股回補月數（預設 13）
@@ -21,7 +21,7 @@ import sources as S  # noqa: E402
 from common import (MAX_MINUTES, STATS, STATUS, T0, HOST_DOWN, day_list, guarded, load, load_day, mark, parse_ymd, used, save, save_day,  # noqa: E402
                     today, ymd)
 
-BACKFILL_DAYS = int(os.environ.get("BACKFILL_DAYS", "1900"))   # 約 5.2 年：算 5 年含息報酬要用
+BACKFILL_DAYS = int(os.environ.get("BACKFILL_DAYS", "3720"))   # 約 10.2 年：10 年定期定額試算與長期含息報酬要用
 FULL_DAYS = int(os.environ.get("FULL_DAYS", "800"))           # 這個天數以內存完整 OHLC＋法人；更早只存精簡收盤
 MARGIN_DAYS = int(os.environ.get("MARGIN_DAYS", "90"))
 HOLD_MONTHS = int(os.environ.get("HOLD_MONTHS", "13"))
@@ -172,7 +172,9 @@ def step_etf_meta():
             e["nav_page"] = mis["ref"][c]
 
     # 商品規格（管理費、保管費、收益分配…）：新 ETF 立即抓，其餘 45 天輪替更新
-    todo = [c for c, e in meta.items() if "spec" not in e]
+    # 官方規格頁查無此檔（404）的，30 天後才再試，不要每輪都去敲
+    todo = [c for c, e in meta.items() if "spec" not in e
+            and (TODAY - parse_ymd(e.get("spec_miss", "20000101"))).days > 30]
     stale = sorted((c for c, e in meta.items() if "spec" in e and (TODAY - parse_ymd(e.get("spec_at", "20000101"))).days > 45),
                    key=lambda c: meta[c].get("spec_at", ""))
     n_ok = n_fail = 0
@@ -194,6 +196,8 @@ def step_etf_meta():
                 n_fail += 1
         except Exception as ex:  # noqa: BLE001
             n_fail += 1
+            if "HTTP 404" in str(ex):
+                e["spec_miss"] = ymd(TODAY)
             print("  spec fail", c, ex)
         if (n_ok + n_fail) % 40 == 0:
             save("etf/meta.json", meta)
@@ -445,7 +449,7 @@ def save_progress():
     idx = load("hold/index.json", {}) or {}
     hold_done = sum(1 for v in idx.values() if v.get("done"))
     meta = load("etf/meta.json", {}) or {}
-    spec_left = sum(1 for e in meta.values() if "spec" not in e)
+    spec_left = sum(1 for e in meta.values() if "spec" not in e and "spec_miss" not in e)
     prog = {"backfill_left": left, "hold_months_done": hold_done, "hold_months_want": HOLD_MONTHS, "spec_left": spec_left,
             "more": bool(left > 3 or hold_done < min(HOLD_MONTHS, 12) or spec_left > 5)}
     save("progress.json", prog)

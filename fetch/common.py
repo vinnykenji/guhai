@@ -44,7 +44,21 @@ _fails = {}          # 主機連續失敗次數
 HOST_DOWN = set()    # 本次執行內視為無法連線的主機（快速失敗，不再逐一重試）
 
 
-_ban = {}            # 主機 -> 連續 404/403 次數（疑似被限流）
+CANARY = {"www.twse.com.tw": "https://www.twse.com.tw/rwd/zh/ETF/list?response=json"}
+
+
+def _canary(host):
+    wait = _last.get(host, 0) + GAP.get(host, 1.5) - time.time()
+    if wait > 0:
+        time.sleep(wait)
+    try:
+        r = _session.get(CANARY[host], timeout=(15, 40))
+        _last[host] = time.time()
+        return r.status_code == 200 and len(r.content) > 500
+    except Exception:  # noqa: BLE001
+        _last[host] = time.time()
+        return False
+
 
 
 def http(url, method="GET", data=None, tries=3, timeout=60, headers=None):
@@ -69,18 +83,18 @@ def http(url, method="GET", data=None, tries=3, timeout=60, headers=None):
                 print(f"  [slow] {dt_req:.0f}s {len(r.content) // 1024}KB {url[:110]}", flush=True)
             if r.status_code == 200 and r.content:
                 _fails[host] = 0
-                _ban[host] = 0
                 return r
             err = f"HTTP {r.status_code}"
             if r.status_code in (403, 404):
-                # 單一網址 404 可能只是該筆不存在；連續多個不同網址都 404/403 才視為被限流
-                _ban[host] = _ban.get(host, 0) + 1
-                if _ban[host] == 3:
-                    print(f"[cooldown] {host} 連續 3 次 {err}，疑似限流，暫停 150 秒", flush=True)
-                    time.sleep(150)
-                elif _ban[host] >= 6:
-                    HOST_DOWN.add(host)
-                    print(f"[host down] {host}：冷卻後仍連續 {err}，本輪停止存取", flush=True)
+                # 404 可能只是「這一筆不存在」，也可能是被限流（證交所限流時一律回 404）。
+                # 用一個確定存在的網址當探針分辨：探針正常＝單筆不存在；探針也失敗＝限流，冷卻後再探一次。
+                if host in CANARY and url != CANARY[host]:
+                    if not _canary(host):
+                        print(f"[cooldown] {host} 探針也回錯誤，疑似限流，暫停 180 秒", flush=True)
+                        time.sleep(180)
+                        if not _canary(host):
+                            HOST_DOWN.add(host)
+                            print(f"[host down] {host}：冷卻後探針仍失敗，本輪停止存取", flush=True)
                 raise RuntimeError(f"{url} -> {err}")
         except RuntimeError:
             raise

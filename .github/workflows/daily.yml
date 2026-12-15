@@ -35,6 +35,8 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main          # 一律從最新的 main 開始，避免排隊中的舊版本與剛存進來的資料衝突
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -80,7 +82,13 @@ jobs:
           git config user.email "guhai-bot@users.noreply.github.com"
           git add store
           git diff --cached --quiet || git commit -qm "資料更新 $(TZ=Asia/Taipei date +%F\ %H:%M)"
-          for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && break || sleep 10; done
+          OK=0
+          for i in 1 2 3 4; do
+            if git pull -q --rebase -X theirs origin main && git push -q origin HEAD:main; then OK=1; break; fi
+            git rebase --abort 2>/dev/null || true
+            sleep 15
+          done
+          if [ "$OK" != "1" ]; then echo "::error::累積資料推送失敗，這一輪抓到的資料沒有存進去"; exit 1; fi
 
       - name: 建置網站
         env:
@@ -101,6 +109,6 @@ jobs:
         run: |
           MORE=$(python -c "import json;print(json.load(open('store/progress.json')).get('more'))" 2>/dev/null || echo False)
           echo "more=$MORE cycle=$CYCLE"
-          if [ "$MORE" = "True" ] && [ "$CYCLE" -lt 14 ]; then
+          if [ "$MORE" = "True" ] && [ "$CYCLE" -lt 30 ]; then
             gh workflow run daily.yml --repo "$GITHUB_REPOSITORY" -f mode=full -f cycle=$((CYCLE + 1))
           fi
