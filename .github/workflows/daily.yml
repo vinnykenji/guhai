@@ -1,0 +1,88 @@
+name: 每日盤後更新
+
+on:
+  schedule:
+    - cron: "30 9 * * 1-5"    # 台北 17:30（GitHub 排程可能延遲數分鐘至數十分鐘）
+    - cron: "45 14 * * 1-5"   # 台北 22:45：補當日融資融券等晚間才公布的資料
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "full=完整更新＋回補；light=只補最新交易日；build=只重建網站"
+        default: "full"
+  push:
+    branches: [main]
+    paths: ["fetch/**", "web/**", ".github/workflows/**"]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: guhai-daily
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests beautifulsoup4 lxml numpy
+
+      - name: 決定模式
+        id: mode
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+          IN_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          MODE="full"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ github.event.schedule }}" = "45 14 * * 1-5" ]; then MODE="light"; fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then MODE="$IN_MODE"; fi
+          if [ "${{ github.event_name }}" = "push" ]; then
+            MODE="build"
+            case "$MSG" in
+              *"[full]"*) MODE="full" ;;
+              *"[probe]"*) MODE="probe" ;;
+              *"[light]"*) MODE="light" ;;
+            esac
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"; echo "mode: $MODE"
+
+      - name: 抓取官方公開資料
+        if: steps.mode.outputs.mode != 'build'
+        env:
+          TZ: Asia/Taipei
+          PYTHONUNBUFFERED: "1"
+        run: |
+          case "${{ steps.mode.outputs.mode }}" in
+            light) LIGHT=1 python fetch/run.py ;;
+            probe) BACKFILL_DAYS=12 MARGIN_DAYS=12 HOLD_MONTHS=2 SPEC_LIMIT=10 python fetch/run.py ;;
+            *)     MAX_MINUTES=300 python fetch/run.py ;;
+          esac
+
+      - name: 儲存累積資料
+        if: steps.mode.outputs.mode != 'build'
+        run: |
+          git config user.name "guhai-bot"
+          git config user.email "guhai-bot@users.noreply.github.com"
+          git add store
+          git diff --cached --quiet || git commit -qm "資料更新 $(TZ=Asia/Taipei date +%F\ %H:%M)"
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && break || sleep 10; done
+
+      - name: 建置網站
+        env:
+          TZ: Asia/Taipei
+        run: python fetch/build.py
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deploy
+        uses: actions/deploy-pages@v4
