@@ -331,7 +331,7 @@ def step_sitca():
 def step_fundamentals():
     info = guarded("公司基本資料（證交所、櫃買 OpenAPI）")(S.company_info)()
     if info:
-        save("fund/company.json", info)
+        save("fund/company.json", {**(load("fund/company.json", {}) or {}), **info})   # 單一市場失敗時保留另一市場舊資料
     try:
         ym, rev, ind = S.monthly_revenue()
         if ym and rev:
@@ -362,7 +362,7 @@ def step_fundamentals():
         mark("每日重大訊息（證交所、櫃買 OpenAPI）", False, msg=e)
     dv = guarded("股利分派情形（證交所、櫃買 OpenAPI）")(S.stock_dividends)()
     if dv:
-        save("fund/div.json", dv)
+        save("fund/div.json", {**(load("fund/div.json", {}) or {}), **dv})
 
 
 def backfill():

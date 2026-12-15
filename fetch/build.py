@@ -175,6 +175,17 @@ def load_series():
     return days, latest, S, market, names, oshares, pe, navs, have
 
 
+def nav_rows(nv, days):
+    """[日期, 市價, 盤後預估淨值, 預估折溢價%, 官方淨值]。
+    官方淨值在次一營業日才揭露（來源欄位為「前一營業日單位淨值」），所以最新一日只有預估值。"""
+    official = {}
+    for x in nv:
+        i = days.index(x[0]) if x[0] in days else -1
+        if i > 0 and x[5]:
+            official[days[i - 1]] = x[5]
+    return [[x[0], x[2], x[3], x[4], official.get(x[0])] for x in nv]
+
+
 def adjust(s, exrows):
     """依官方除權息參考價還原；另以『漲跌基準 ≠ 前收』偵測分割／減資。回傳事件表並就地改寫 o/h/l/c。"""
     n = len(s["c"])
@@ -691,7 +702,7 @@ def main():
             "units": units, "aum": r2(aum, 1), "mgmt": spec.get("mgmt", ""), "custody": spec.get("custody", ""),
             "dist": dist, "fee": fe, "fee_year": fee["year"] if (fee and fe) else None,
             "c": m["c"], "chg": m["chg"], "chgp": m["chgp"], "vol": m["vol"], "nav": nav, "prem": prem,
-            "navs": [[x[0], x[2], x[3], x[4]] for x in nv[-250:]],
+            "navs": nav_rows(nv[-250:], days),
             "r": {k: m[k] for k in ("r5", "r20", "r60", "r120", "r250")}, "vola": m["vola"],
             "yld": r2(mm["yld"]), "freq": freq, "div12": r2(sum(x[2] for x in d12), 4), "divs": dv[:60],
             "hold_ym": yms[-1] if yms else None, "hold": cur_out, "sect": sorted(([k, r2(v)] for k, v in sect.items()), key=lambda x: -x[1]),

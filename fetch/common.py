@@ -48,6 +48,8 @@ def http(url, method="GET", data=None, tries=3, timeout=60, headers=None):
     if host in HOST_DOWN:
         raise RuntimeError(f"{host} 本次執行已判定無法連線，略過")
     gap = GAP.get(host, 1.5)
+    if host.endswith("tpex.org.tw"):
+        timeout = max(timeout, 120)   # 櫃買偶爾一個回應要 1 分鐘以上
     err = None
     for i in range(tries):
         wait = _last.get(host, 0) + gap - time.time()
@@ -72,7 +74,7 @@ def http(url, method="GET", data=None, tries=3, timeout=60, headers=None):
             err = f"{type(e).__name__}: {str(e)[:120]}"
         time.sleep(3 * (i + 1))
     _fails[host] = _fails.get(host, 0) + 1
-    if _fails[host] >= 4:
+    if _fails[host] >= 5:
         HOST_DOWN.add(host)
         print(f"[host down] {host}：連續 {_fails[host]} 次失敗（{err}）", flush=True)
     raise RuntimeError(f"{url} -> {err}")
