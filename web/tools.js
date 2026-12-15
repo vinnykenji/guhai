@@ -269,18 +269,20 @@ P.dca = async el => {
     el.addEventListener('change', e => { const t = e.target; if (t.id === 'd-amt') st.amt = Math.max(100, +t.value || 10000); else if (t.id === 'd-day') st.day = +t.value; else if (t.id === 'd-drip') st.drip = t.checked; else if (t.id === 'd-fee') st.fee = clamp(+t.value || 0, 0, 3); else if (t.id === 'd-custom') st.custom = t.value; else return; save(); });
   };
   if (!st.codes.length) { el.innerHTML = head + '<div class="empty"><b>先加入 1–3 檔標的</b>輸入代號或名稱，或點上面的常用組合。</div>'; wire(); return; }
-  const LS = await Promise.all(st.codes.map(c => G.long(c)));
+  const LS = await Promise.all(st.codes.map(c => G.long(c).catch(() => ({ d: [], c: [], ev: [] }))));
   const maxBuys = st.yrs === 'c' ? 0 : st.yrs * 12;
   const R = LS.map(L => G.dcaSim(L, { amt: st.amt, start: maxBuys ? '00000000' : start, day: st.day, drip: st.drip, fee: st.fee, maxBuys }));
   const ok = R.map((r, i) => r && r.n >= 2 ? i : -1).filter(i => i >= 0);
   const tooShort = st.codes.filter((c, i) => !(R[i] && R[i].n >= 2));
   const row = (t, f) => `<tr><td>${t}</td>${st.codes.map((c, i) => `<td>${R[i] && R[i].n >= 2 ? f(R[i], i) : '<span class="faint">資料不足</span>'}</td>`).join('')}</tr>`;
-  const firstAll = LS.map(L => L.d[0]).sort()[0];
+  const firstAll = LS.map(L => L.d[0]).filter(Boolean).sort()[0] || G.meta.date;
+  const gapped = st.codes.filter(c => G.row[c].gaps);
   let chart = '';
   if (ok.length) chart = `<section class="card" style="margin-top:14px"><h2>成長曲線：投入本金 vs 市值</h2><div class="chart-info" id="d-info"></div><canvas id="d-cv"></canvas>
       <div class="legend" style="margin-top:6px"><span><i style="background:#8B97AB"></i>累計投入本金</span>${ok.map(i => `<span><i style="background:${COLORS[i]}"></i>${st.codes[i]} 市值</span>`).join('')}</div></section>`;
   el.innerHTML = head + `
     ${R.some(r => r && r.shortened) || tooShort.length ? `<div class="note warn" style="margin-top:12px">${st.codes.map((c, i) => R[i] && R[i].shortened && R[i].n >= 2 ? `<b>${c} ${esc(G.nameOf(c))}</b> 的價格資料從 ${date(R[i].firstData)} 開始（成立較晚，或本站歷史還在回補），不足所選期間，<b>已自動縮短，實際從 ${date(R[i].actual)} 起算</b>。` : '').join('')}${tooShort.length ? `${tooShort.join('、')} 目前可用的歷史太短（不到兩次扣款），無法試算。` : ''}不同起算日的結果不能直接比高低。</div>` : ''}
+    ${gapped.length ? `<div class="note warn" style="margin-top:12px">${gapped.map(c => `<b>${c} ${esc(G.nameOf(c))}</b>`).join('、')} 的歷史價格有無法從官方資料確認的跳動（可能是減資或變更面額），含息還原在那之前可能失真，這檔的試算請保守看待，細節見該檔頁面。</div>` : ''}${G.adjWarn({}) ? `<div style="margin-top:12px">${G.adjWarn({})}</div>` : ''}
     ${ok.length ? `<section class="card" style="margin-top:14px"><h2>試算結果</h2><div class="tblwrap"><table class="t cmp"><tr><th></th>${st.codes.map((c, i) => `<th><span style="color:${COLORS[i]}">■</span> <b class="num">${c}</b><br>${esc(G.nameOf(c))}</th>`).join('')}</tr>
       ${row('實際起算日', r => `<span class="num">${date(r.actual)}</span>${r.shortened ? ' <span class="badge warn">已縮短</span>' : ''}`)}${row('扣款次數', r => `<span class="num">${r.n} 次</span>`)}
       ${row('累計投入', r => `<span class="num">${int(r.invested)} 元</span>`)}${row('期末市值', r => `<b class="num">${int(r.fin)} 元</b>`)}${row('總報酬', r => pct(r.ret, 1))}${row('年化報酬（IRR）', r => r.ann == null ? '—' : pct(r.ann, 1))}
