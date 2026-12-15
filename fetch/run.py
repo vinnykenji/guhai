@@ -1,7 +1,8 @@
 """每日更新主流程：先把「最新交易日」補齊，再更新 ETF／基本面／公會／集保，最後在時間預算內回補歷史。
 
 環境變數：
-  BACKFILL_DAYS   行情＋法人要回補的日曆天數（預設 760，約 2 年）
+  BACKFILL_DAYS   行情要回補的日曆天數（預設 1900，約 5.2 年）
+  FULL_DAYS       完整 OHLC＋三大法人的日曆天數（預設 800）；更早的只存精簡收盤，供長期含息報酬用
   MARGIN_DAYS     融資融券回補的日曆天數（預設 90）
   HOLD_MONTHS     公會前十大持股回補月數（預設 13）
   SPEC_LIMIT      單次最多抓幾檔 ETF 商品規格（預設 420）
@@ -20,7 +21,8 @@ import sources as S  # noqa: E402
 from common import (MAX_MINUTES, STATS, STATUS, T0, HOST_DOWN, day_list, guarded, load, load_day, mark, parse_ymd, used, save, save_day,  # noqa: E402
                     today, ymd)
 
-BACKFILL_DAYS = int(os.environ.get("BACKFILL_DAYS", "760"))
+BACKFILL_DAYS = int(os.environ.get("BACKFILL_DAYS", "1900"))   # 約 5.2 年：算 5 年含息報酬要用
+FULL_DAYS = int(os.environ.get("FULL_DAYS", "800"))           # 這個天數以內存完整 OHLC＋法人；更早只存精簡收盤
 MARGIN_DAYS = int(os.environ.get("MARGIN_DAYS", "90"))
 HOLD_MONTHS = int(os.environ.get("HOLD_MONTHS", "13"))
 SPEC_LIMIT = int(os.environ.get("SPEC_LIMIT", "420"))
@@ -72,12 +74,12 @@ def update_day(d, parts):
                 CLOSED.add(d)
                 return "closed"
             return "pending"
-        day["tq"] = q
+        day["tq"] = S.compact(q) if recent > FULL_DAYS else q
         if recent <= 12:
             day["tn"] = names
     r = res.get("oq")
     if r and r != "ERR" and r[0]:
-        day["oq"] = r[0]
+        day["oq"] = S.compact(r[0]) if recent > FULL_DAYS else r[0]
         if recent <= 12:
             day["on"], day["os"] = r[1][0], r[1][1]
     for key in ("ti", "oi", "tm", "om"):
@@ -231,7 +233,8 @@ def step_corp_actions():
             for d, code, prev, ref, val, kind, cash in S.tpex_exright(s, e):
                 ex["rows"].setdefault(code, {})[d] = [prev, ref, val, kind]
                 if code.startswith("00") and cash:
-                    div["rows"].setdefault(code, {})[d] = ["", cash]
+                    cur = div["rows"].setdefault(code, {}).get(d)
+                    div["rows"][code][d] = [cur[0] if cur else "", cash]
                 n += 1
         except Exception as x:  # noqa: BLE001
             okO = False
@@ -241,31 +244,63 @@ def step_corp_actions():
     save("exright.json", ex)
     mark("除權息計算結果表（證交所、櫃買中心）", okT or okO, n, "" if okT and okO else "部分區間失敗")
 
+    # ETF 分割／反分割（官方恢復買賣參考價）：一次抓整段
+    try:
+        sp = S.twse_etf_splits(want_from, ymd(TODAY + dt.timedelta(days=30)))
+        for d, code, prev, ref, kind in sp:
+            ex["rows"].setdefault(code, {})[d] = [prev, ref, None, kind]
+        save("exright.json", ex)
+        mark("ETF 分割（反分割）恢復買賣參考價（證交所）", True, len(sp))
+    except Exception as x:  # noqa: BLE001
+        mark("ETF 分割（反分割）恢復買賣參考價（證交所）", False, msg=x)
+
     d_from = ymd(TODAY - dt.timedelta(days=366 * 6))
-    start = d_from if (not div["from"] or div["from"] > d_from) else ymd(TODAY - dt.timedelta(days=120))
+    start = d_from if (not div["from"] or div["from"] > d_from) else ymd(TODAY - dt.timedelta(days=150))
     n, ok = 0, True
+
+    def put(code, exd, pay, amt):
+        cur = div["rows"].setdefault(code, {}).get(exd)
+        if amt is None and cur and cur[1] is not None:
+            return                      # 已有金額就不被「未公告」蓋掉
+        div["rows"][code][exd] = [pay or (cur[0] if cur else ""), amt]
+
     for s, e in year_chunks(start, end):
         try:
             for code, exd, pay, amt in S.twse_etf_div(s, e):
-                div["rows"].setdefault(code, {})[exd] = [pay, amt]
+                put(code, exd, pay, amt)
                 n += 1
         except Exception as x:  # noqa: BLE001
             ok = False
             print("  etf div", s, e, x)
-    # 上櫃 ETF 配息：櫃買除權息表（僅含除息日與金額）
+    # 上櫃 ETF：櫃買 InfoHub（含未來已公告與發放日）；順便取得基金統編供公會資料對應
+    try:
+        meta = load("etf/meta.json", {}) or {}
+        touched = False
+        for code, exd, pay, amt, uid in S.tpex_etf_div():
+            put(code, exd, pay, amt)
+            n += 1
+            if uid and code in meta and meta[code].get("uid") != uid:
+                meta[code]["uid"] = uid
+                touched = True
+        if touched:
+            save("etf/meta.json", meta)
+        mark("上櫃 ETF 收益分配（櫃買中心 InfoHub）", True)
+    except Exception as x:  # noqa: BLE001
+        mark("上櫃 ETF 收益分配（櫃買中心 InfoHub）", False, msg=x)
+    # 上櫃 ETF 較早的配息：櫃買除權息表（僅含除息日與金額）
     if not div["from"] or div["from"] > d_from:
         for s, e in year_chunks(d_from, want_from):
             try:
                 for d, code, prev, ref, val, kind, cash in S.tpex_exright(s, e):
                     if code.startswith("00") and cash:
-                        div["rows"].setdefault(code, {})[d] = ["", cash]
+                        put(code, d, "", cash)
             except Exception as x:  # noqa: BLE001
                 ok = False
                 print("  tpex div hist", s, e, x)
-    if ok:
+    if ok and n:
         div["from"] = min(div["from"] or start, start)
     save("etf/div.json", div)
-    mark("ETF 收益分配（證交所、櫃買中心）", n > 0 or ok, n)
+    mark("ETF 收益分配（證交所）", n > 0 and ok, n)
 
 
 def step_tdcc():
@@ -382,7 +417,7 @@ def backfill():
         if d in CLOSED:
             continue
         age = (TODAY - parse_ymd(d)).days
-        parts = {"oq", "ti", "oi"} | ({"tm", "om"} if age <= MARGIN_DAYS else set())
+        parts = {"oq"} | ({"ti", "oi"} if age <= FULL_DAYS else set()) | ({"tm", "om"} if age <= MARGIN_DAYS else set())
         if d in done:
             day = load_day(d)
             if all(k in day for k in parts) and "tq" in day:
@@ -404,7 +439,8 @@ def save_progress():
         if d in CLOSED or (TODAY - parse_ymd(d)).days <= 2:
             continue
         day = load_day(d)
-        if not all(k in day for k in ("tq", "oq", "ti", "oi")):
+        need = ("tq", "oq", "ti", "oi") if (TODAY - parse_ymd(d)).days <= FULL_DAYS else ("tq", "oq")
+        if not all(k in day for k in need):
             left += 1
     idx = load("hold/index.json", {}) or {}
     hold_done = sum(1 for v in idx.values() if v.get("done"))
@@ -449,6 +485,7 @@ def main():
         mark("無法連線的主機", False, len(HOST_DOWN), "、".join(sorted(HOST_DOWN)))
     prev = load("status.json", {}) or {}
     prev.pop("無法連線的主機", None)
+    prev.pop("ETF 收益分配（證交所、櫃買中心）", None)   # v1.0 的舊名稱
     prev.update(STATUS)
     save("status.json", prev)
 

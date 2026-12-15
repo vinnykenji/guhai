@@ -1,4 +1,4 @@
-/* 股海萬事通 v1.0 — 個股 AI 分析各頁 */
+/* 股海萬事通 v1.1 — 個股 AI 分析各頁 */
 (() => {
 const { esc, fmt, int, px, pct, sg, sgi, date, sum, clamp } = G;
 const P = G.pages;
@@ -64,11 +64,11 @@ P.ov = async (el, code) => {
   const news = s.news.slice(0, 3).map(x => `<div class="small" style="padding:3px 0;border-bottom:1px solid var(--soft)"><span class="mut num">${date(x[0]).slice(5)}</span> ${esc(x[2]).slice(0, 46)}</div>`).join('') || '<div class="small mut">近期無重大訊息</div>';
   el.innerHTML = G.head(r, '個股 AI 分析總覽') + ETF_NOTE(r) + `<div class="grid g3" style="margin-top:12px">
     ${card('行情', `<div class="stats">${stat('開盤', px(s.o[n - 1]))}${stat('最高', px(s.h[n - 1]))}${stat('最低', px(s.l[n - 1]))}${stat('成交量', int(r.vol) + ' 張')}${stat('成交值', fmt(r.val, 1) + ' 億')}${stat('市值', r.cap ? int(r.cap) + ' 億' : '—')}</div>
-      <div class="small mut" style="margin-top:10px">近 250 日區間位置（還原價）</div><div class="gauge" style="background:var(--soft)"><i style="left:${clamp(rangePos, 0, 100)}%"></i></div>
+      <div class="small mut" style="margin-top:10px">近 250 日區間位置（含息還原價）</div><div class="gauge" style="background:var(--soft)"><i style="left:${clamp(rangePos, 0, 100)}%"></i></div>
       <div class="small mut" style="display:flex;justify-content:space-between"><span class="num">低 ${px(r.lo52)}</span><span class="num">高 ${px(r.hi52)}</span></div>`)}
     ${card('K 線（近 60 日）', `<canvas id="ov-k"></canvas>`, G.href('k'))}
     ${card('綜合評分', `<div class="score-ring"><div><div class="score-num num">${sc.total ?? '—'}</div><div class="small mut">滿分 100</div></div><div class="bars">${G.scoreBars(sc)}</div></div>`, G.href('ai'))}
-    ${card('技術指標', kv([['5／20／60 日報酬', `${pct(r.r5, 1)}／${pct(r.r20, 1)}／${pct(r.r60, 1)}`], ['20MA／60MA', `${px(r.ma20)}／${px(r.ma60)}`], ['RSI(14)', fmt(r.rsi, 1)], ['KD', `${fmt(r.k, 1)}／${fmt(r.d, 1)}`], ['MACD 柱', sg(r.macdh, 3)], ['量比', fmt(r.volr) + ' 倍']]), G.href('k'))}
+    ${card('技術指標', kv([['5／20／60 日含息報酬', `${pct(r.r5, 1)}／${pct(r.r20, 1)}／${pct(r.r60, 1)}`], ['20MA／60MA', `${px(r.ma20)}／${px(r.ma60)}`], ['RSI(14)', fmt(r.rsi, 1)], ['KD', `${fmt(r.k, 1)}／${fmt(r.d, 1)}`], ['MACD 柱', sg(r.macdh, 3)], ['量比', fmt(r.volr) + ' 倍']]), G.href('k'))}
     ${card('主力動能', `<div class="score-num num ${G.cls(mo.v)}" style="font-size:30px">${mo.v == null ? '—' : (mo.v > 0 ? '+' : '') + mo.v}</div>${gauge(mo.v)}`, G.href('mom'))}
     ${card('法人動向（張）', hasInst(s) ? `<table class="t"><tr><th></th><th class="n">近 5 日</th><th class="n">近 20 日</th></tr>
       <tr><td>外資</td><td class="n">${sgi(i5.f)}</td><td class="n">${sgi(i20.f)}</td></tr><tr><td>投信</td><td class="n">${sgi(i5.t)}</td><td class="n">${sgi(i20.t)}</td></tr>
@@ -76,7 +76,7 @@ P.ov = async (el, code) => {
     ${card('基本面', r.etf ? '<div class="mut small">ETF 無營收與財報資料</div>' : kv([['月營收 YoY', pct(r.revyoy, 1)], ['累計營收 YoY', pct(r.revcyoy, 1)], ['累計 EPS', fmt(r.eps) + ' 元'], ['營業利益率', r.opm == null ? '—' : fmt(r.opm, 1) + '%'], ['年化 ROE', r.roe == null ? '—' : fmt(r.roe, 1) + '%']]), G.href('fund'))}
     ${card('估值與籌碼風險', kv([['本益比', r.pe ? fmt(r.pe) + ' 倍' : '—'], ['股價淨值比', r.pb ? fmt(r.pb) + ' 倍' : '—'], ['殖利率', r.yld == null ? '—' : fmt(r.yld) + '%'], ['融資 5 日變化', pct(r.mg5, 1)], ['千張大戶', r.big == null ? '—' : fmt(r.big) + '%'], ['年化波動', r.vola == null ? '—' : fmt(r.vola, 1) + '%']]), G.href('chip'))}
     ${card('AI 研判與訊息', `<div class="small" style="margin-bottom:8px">${esc(G.narr(r, sc)[0])}</div>${news}`, G.href('ai'))}
-  </div>${G.src(`行情為 ${date(G.meta.date)} 盤後資料，價格序列依官方除權息參考價還原。${G.DISCLAIM}`)}`;
+  </div>${G.adjWarn(s.adj)}${G.src(`行情為 ${date(G.meta.date)} 盤後資料。${G.TR()}${G.DISCLAIM}`)}`;
   G.kchart(document.getElementById('ov-k'), s, { n: 60, ma: [20], mini: true });
 };
 
@@ -91,8 +91,8 @@ P.k = async (el, code) => {
         ${[['vol', '成交量'], ['kd', 'KD'], ['macd', 'MACD'], ['rsi', 'RSI']].map(([k, t]) => `<label class="chk"><input type="checkbox" data-k="${k}" ${st[k] ? 'checked' : ''}>${t}</label>`).join('')}</div>
     </div>
     <div class="chart-info" id="k-info"></div><canvas id="k-cv"></canvas><div class="chart-info" id="k-info2" style="margin-top:4px"></div></section>
-    ${s.events.length ? card('還原事件', `<div class="tblwrap"><table class="t"><tr><th>日期</th><th>事件</th><th class="n">還原係數</th></tr>${s.events.slice().reverse().slice(0, 12).map(e => `<tr><td class="num">${date(e[0])}</td><td>${esc(e[2])}</td><td class="n">${fmt(e[1], 4)}</td></tr>`).join('')}</table></div>`) : ''}
-    ${G.src(`共 ${s.d.length} 個交易日（${date(s.d[0])} 起）。價格為還原價：除權息依證交所／櫃買「除權除息計算結果表」參考價回推；分割與減資由官方漲跌基準推算。指標參數：KD(9,3,3)、MACD(12,26,9)、RSI(14)。`)}`;
+    ${s.events.length ? card('含息還原事件（K 線區間內）', `<div class="tblwrap"><table class="t"><tr><th>日期</th><th>事件</th><th class="n">還原係數</th></tr>${s.events.slice().reverse().slice(0, 12).map(e => `<tr><td class="num">${date(e[0])}</td><td>${esc(e[2])}</td><td class="n">${fmt(e[1], 4)}</td></tr>`).join('')}</table></div>`) : ''}
+    ${G.adjWarn(s.adj)}${G.src(`K 線共 ${s.d.length} 個交易日（${date(s.d[0])} 起），價格為<b>含息還原價</b>。${G.TR()}指標參數：KD(9,3,3)、MACD(12,26,9)、RSI(14)。`)}`;
   const cv = document.getElementById('k-cv');
   const info = (i, ind) => {
     document.getElementById('k-info').innerHTML = `<b class="num">${date(s.d[i])}</b><span>開 <b class="num">${px(s.o[i])}</b></span><span>高 <b class="num">${px(s.h[i])}</b></span><span>低 <b class="num">${px(s.l[i])}</b></span><span>收 <b class="num ${i ? G.cls(s.c[i] - s.c[i - 1]) : ''}">${px(s.c[i])}</b></span><span>量 <b class="num">${int(s.v[i])}</b> 張</span>` + st.ma.map(p => `<span>MA${p} <b class="num">${px(ind.ma[p][i])}</b></span>`).join('');
@@ -164,14 +164,14 @@ P.cmp = async (el, code, rest) => {
   const cell = (v, d = 2, u = '') => v == null ? '—' : fmt(v, d) + u;
   el.innerHTML = G.head(r, '雙股對比') + `<div class="tools" style="margin-bottom:12px">${pickBox}<a class="btn" href="#/cmp/${other}/${code}">交換左右</a></div>
     <div class="grid g2">
-    ${card(`股價走勢（起點 = 100，共同交易日 ${dts.length} 日）`, `<div class="chart-info" id="c-info"></div><canvas id="c-cv"></canvas><div class="legend" style="margin-top:6px"><span><i style="background:${G.C.acc}"></i>${esc(r.name)}</span><span><i style="background:${G.C.l2}"></i>${esc(r2.name)}</span></div>`, null, 'span2')}
+    ${card(`含息績效走勢（起點 = 100，共同交易日 ${dts.length} 日）`, `<div class="chart-info" id="c-info"></div><canvas id="c-cv"></canvas><div class="legend" style="margin-top:6px"><span><i style="background:${G.C.acc}"></i>${esc(r.name)}</span><span><i style="background:${G.C.l2}"></i>${esc(r2.name)}</span></div>`, null, 'span2')}
     ${card('指標對照', `<div class="tblwrap"><table class="t"><tr><th></th><th class="n">${esc(r.name)} ${r.code}</th><th class="n"><a href="${G.href('ov', other)}">${esc(r2.name)} ${r2.code}</a></th></tr>
       ${row('綜合評分', (x, sc) => sc.total ?? '—')}${G.GROUPS.map(([g, t, w]) => row(t + `（${w}）`, (x, sc) => sc.groups[g].score == null ? '—' : fmt(sc.groups[g].score, 1))).join('')}
-      ${row('收盤', x => px(x.c))}${row('當日漲跌', x => pct(x.chgp))}${row('近 20 日', x => pct(x.r20))}${row('近 60 日', x => pct(x.r60))}${row('近 250 日', x => pct(x.r250))}
+      ${row('收盤', x => px(x.c))}${row('當日漲跌', x => pct(x.chgp))}${row('近 1 月（含息）', x => G.pctR(x.r20, 2))}${row('近 3 月（含息）', x => G.pctR(x.r60, 2))}${row('近 1 年（含息）', x => G.pctR(x.r250, 2))}${row('近 3 年（含息）', x => G.pctR(x.r750, 2))}${row('近 5 年（含息）', x => G.pctR(x.r1250, 2))}
       ${row('市值（億）', x => x.cap ? int(x.cap) : '—')}${row('本益比', x => cell(x.pe))}${row('股價淨值比', x => cell(x.pb))}${row('殖利率', x => cell(x.yld, 2, '%'))}
       ${row('月營收 YoY', x => pct(x.revyoy, 1))}${row('累計 EPS', x => cell(x.eps))}${row('年化 ROE', x => cell(x.roe, 1, '%'))}
       ${row('法人 5 日（張）', x => sgi(x.i5))}${row('融資 5 日', x => pct(x.mg5, 1))}${row('千張大戶', x => cell(x.big, 2, '%'))}${row('年化波動', x => cell(x.vola, 1, '%'))}
-      </table></div>`, null, 'span2')}</div>${G.src('走勢以兩檔共同交易日的還原收盤價重設為 100 比較。評分規則見「AI研判」頁。' + G.DISCLAIM)}`;
+      </table></div>`, null, 'span2')}</div>${G.adjWarn(s.adj)}${G.adjWarn(s2.adj)}${G.src('走勢以兩檔共同交易日的含息還原收盤價重設為 100 比較（圖最長一年）。' + G.TR() + '「資料不足」＝該期間超過這檔已累積的歷史。評分規則見「AI研判」頁。' + G.DISCLAIM)}`;
   G.plot(document.getElementById('c-cv'), dts.map(d => date(d).slice(2)), [{ h: 260, series: [{ type: 'line', data: n1, color: G.C.acc }, { type: 'line', data: n2, color: G.C.l2 }] }],
     { onHover: i => { document.getElementById('c-info').innerHTML = `<b class="num">${date(dts[i])}</b><span>${esc(r.name)} <b class="num">${fmt(n1[i], 1)}</b></span><span>${esc(r2.name)} <b class="num">${fmt(n2[i], 1)}</b></span>`; } });
 };
@@ -209,10 +209,10 @@ P.bt = async (el, code) => {
       ${S.params.map(([k, t]) => `<label class="chk">${t}<input class="txt" style="width:74px" type="number" min="1" max="250" data-p="${k}" value="${p[k]}"></label>`).join('')}
       <div class="seg" id="bt-n">${[[120, '半年'], [250, '1 年'], [500, '2 年'], [9999, '全部']].map(([x, t]) => `<button data-n="${x}" class="${st.n === x ? 'on' : ''}">${t}</button>`).join('')}</div>
     </div><div class="small mut" style="margin-top:8px">${S.desc}。訊號以當日收盤判定、次一交易日開盤價成交；計入手續費 0.1425%（買賣各一次）與證交稅 ${r.etf ? '0.1%' : '0.3%'}。</div></section>
-    <div class="grid g4" style="margin-top:14px">${card('策略報酬', `<div class="score-num num ${G.cls(res.ret)}" style="font-size:28px">${fmt(res.ret, 1)}%</div>`)}${card('買進持有', `<div class="score-num num ${G.cls(res.bhRet)}" style="font-size:28px">${fmt(res.bhRet, 1)}%</div>`)}${card('最大回落', `<div class="score-num num dn" style="font-size:28px">${fmt(res.mdd, 1)}%</div>`)}${card('交易／勝率／持有', `<div class="num" style="font-size:18px;font-weight:700">${res.trades.length} 次／${res.win == null ? '—' : fmt(res.win, 0) + '%'}／${fmt(res.expo, 0)}%</div>`)}</div>
+    <div class="grid g4" style="margin-top:14px">${card('策略報酬（含息）', `<div class="score-num num ${G.cls(res.ret)}" style="font-size:28px">${fmt(res.ret, 1)}%</div>`)}${card('買進持有（含息）', `<div class="score-num num ${G.cls(res.bhRet)}" style="font-size:28px">${fmt(res.bhRet, 1)}%</div>`)}${card('最大回落', `<div class="score-num num dn" style="font-size:28px">${fmt(res.mdd, 1)}%</div>`)}${card('交易／勝率／持有', `<div class="num" style="font-size:18px;font-weight:700">${res.trades.length} 次／${res.win == null ? '—' : fmt(res.win, 0) + '%'}／${fmt(res.expo, 0)}%</div>`)}</div>
     <div class="stack" style="margin-top:14px">${card(`資產曲線（起始 100，${date(res.dates[0])}～${date(res.dates[res.dates.length - 1])}）`, `<div class="chart-info" id="bt-info"></div><canvas id="bt-cv"></canvas><div class="legend" style="margin-top:6px"><span><i style="background:${G.C.acc}"></i>策略</span><span><i style="background:${G.C.mut}"></i>買進持有</span></div>`)}
     ${card('交易明細', res.trades.length ? `<div class="tblwrap"><table class="t"><tr><th>進場</th><th class="n">價</th><th>出場</th><th class="n">價</th><th class="n">報酬（含成本）</th></tr>${res.trades.slice().reverse().map(t => `<tr><td class="num">${date(t.d)}</td><td class="n">${px(t.p)}</td><td class="num">${t.open ? '持有中（以最新收盤估）' : date(t.d2)}</td><td class="n">${px(t.p2)}</td><td class="n">${pct(t.r)}</td></tr>`).join('')}</table></div>` : '<div class="mut small">期間內沒有進場訊號</div>')}</div>
-    ${G.src(`回測用還原價、僅含本站累積的 ${s.d.length} 個交易日；未計滑價、零股與漲跌停無法成交等情況。歷史回測不代表未來績效，也不構成任何買賣建議。`)}`;
+    ${G.adjWarn(s.adj)}${G.src(`回測用<b>含息還原價</b>（策略與買進持有都含配息再投入），最長 ${s.d.length} 個交易日（${date(s.d[0])} 起）。${G.TR()}未計滑價、零股與漲跌停無法成交等情況。歷史回測不代表未來績效，也不構成任何買賣建議。`)}`;
   G.plot(document.getElementById('bt-cv'), res.dates.map(d => date(d).slice(2)), [{ h: 240, series: [{ type: 'line', data: res.bh, color: G.C.mut }, { type: 'line', data: res.eq, color: G.C.acc, width: 2 }] }],
     { onHover: i => { document.getElementById('bt-info').innerHTML = `<b class="num">${date(res.dates[i])}</b><span>策略 <b class="num">${fmt(res.eq[i], 1)}</b></span><span>買進持有 <b class="num">${fmt(res.bh[i], 1)}</b></span>`; } });
   const save = () => { G.ls.set('bt', st); G.route(); };
@@ -275,7 +275,7 @@ P.watch = async el => {
     && (f.r20 === '' || (r.r20 ?? -999) >= +f.r20) && (f.rev === '' || (r.revyoy ?? -999) >= +f.rev) && (f.val === '' || (r.val ?? 0) >= +f.val)
     && (!f.inst || (r.i5 ?? 0) > 0) && (!f.ma20 || (r.ma20 != null && r.c >= r.ma20)) && (!f.ma60 || (r.ma60 != null && r.c >= r.ma60));
   const res = G.rows.filter(pass).sort((a, b) => (sc[b.code] ?? -1) - (sc[a.code] ?? -1));
-  const tbl = (rows, rm) => `<div class="tblwrap"><table class="t"><tr><th>標的</th><th>產業</th><th class="n">評分</th><th class="n">收盤</th><th class="n">漲跌</th><th class="n">近 20 日</th><th class="n">本益比</th><th class="n">殖利率</th><th class="n">營收 YoY</th><th class="n">法人 5 日</th><th></th></tr>
+  const tbl = (rows, rm) => `<div class="tblwrap"><table class="t"><tr><th>標的</th><th>產業</th><th class="n">評分</th><th class="n">收盤</th><th class="n">漲跌</th><th class="n">近 1 月（含息）</th><th class="n">本益比</th><th class="n">殖利率</th><th class="n">營收 YoY</th><th class="n">法人 5 日</th><th></th></tr>
     ${rows.map(r => `<tr class="click" data-go="${r.etf ? '#/etf/d/' + r.code : G.href('ov', r.code)}"><td><b class="num">${r.code}</b> ${esc(r.name)} ${G.badge(r.m, r.etf)}</td><td>${esc(r.ind)}</td><td class="n"><b>${sc[r.code] ?? '—'}</b></td><td class="n">${px(r.c)}</td><td class="n">${pct(r.chgp)}</td><td class="n">${pct(r.r20, 1)}</td><td class="n">${r.pe ? fmt(r.pe, 1) : '—'}</td><td class="n">${r.yld == null ? '—' : fmt(r.yld, 1) + '%'}</td><td class="n">${pct(r.revyoy, 1)}</td><td class="n">${sgi(r.i5)}</td><td>${G.star(r.code)}</td></tr>`).join('')}</table></div>`;
   const inp = (k, ph, w2 = 84) => `<input class="txt" type="number" step="any" data-f="${k}" value="${f[k]}" placeholder="${ph}" style="width:${w2}px">`;
   const wrows = w.map(c => G.row[c]).filter(Boolean);
@@ -287,11 +287,11 @@ P.watch = async el => {
       <select class="sel" data-f="mk"><option value="">上市＋上櫃</option><option value="L" ${f.mk === 'L' ? 'selected' : ''}>上市</option><option value="O" ${f.mk === 'O' ? 'selected' : ''}>上櫃</option></select>
       <select class="sel" data-f="ind" style="max-width:150px"><option value="">全部產業</option>${inds.map(i => `<option ${f.ind === i ? 'selected' : ''}>${esc(i)}</option>`).join('')}</select>
       <label class="chk">評分 ≥${inp('score', '不限', 70)}</label><label class="chk">本益比 ≤${inp('pe', '不限', 70)}</label><label class="chk">殖利率 ≥${inp('yld', '不限', 70)}</label>
-      <label class="chk">近 20 日 ≥${inp('r20', '不限', 70)}%</label><label class="chk">營收 YoY ≥${inp('rev', '不限', 70)}%</label><label class="chk">成交值 ≥${inp('val', '不限', 70)} 億</label>
+      <label class="chk">近 1 月含息 ≥${inp('r20', '不限', 70)}%</label><label class="chk">營收 YoY ≥${inp('rev', '不限', 70)}%</label><label class="chk">成交值 ≥${inp('val', '不限', 70)} 億</label>
       ${[['inst', '法人 5 日買超'], ['ma20', '站上 20MA'], ['ma60', '站上 60MA']].map(([k, t]) => `<label class="chk"><input type="checkbox" data-f="${k}" ${f[k] ? 'checked' : ''}>${t}</label>`).join('')}
       <button class="btn sm" id="scr-reset">清除條件</button></div>
       <div class="small mut" style="margin:8px 0">符合 ${res.length} 檔${res.length > 100 ? '，依評分列出前 100 檔' : ''}</div>${res.length ? tbl(res.slice(0, 100)) : '<div class="empty"><b>沒有符合的標的</b>放寬一兩個條件再試。</div>'}</section>
-    ${G.src('選股是把同一套透明規則評分與公開數據套用到全市場的篩選結果，排序只代表規則得分高低。' + G.DISCLAIM)}`;
+    ${G.src('選股是把同一套透明規則評分與公開數據套用到全市場的篩選結果，排序只代表規則得分高低。' + G.TR() + G.DISCLAIM)}`;
   el.querySelector('#scr').addEventListener('change', e => { const t = e.target, k = t.dataset.f; if (!k) return; f[k] = t.type === 'checkbox' ? t.checked : t.value; G.ls.set('scr', f); G.st.keepScroll = window.scrollY; G.route(); });
   el.querySelector('#scr-reset').addEventListener('click', () => { G.ls.set('scr', { scope: 'all', mk: '', ind: '', score: '', pe: '', yld: '', r20: '', rev: '', val: '', inst: false, ma20: false, ma60: false, etf: 'stock' }); G.route(); });
   el.addEventListener('click', e => { const tr = e.target.closest('tr[data-go]'); if (tr && !e.target.closest('.star')) G.go(tr.dataset.go); });
@@ -306,14 +306,14 @@ P.report = async (el, code) => {
         <div class="grid g3"><div class="score-ring"><div><div class="score-num num">${sc.total ?? '—'}</div><div class="small mut">綜合評分</div></div></div>
         <div class="bars span2">${G.scoreBars(sc)}</div></div></section>
       <div class="grid g3">
-        ${card('行情', kv([['收盤', px(r.c)], ['漲跌', pct(r.chgp)], ['成交量', int(r.vol) + ' 張'], ['近 20／60／250 日', `${pct(r.r20, 1)}／${pct(r.r60, 1)}／${pct(r.r250, 1)}`], ['市值', r.cap ? int(r.cap) + ' 億' : '—']]))}
+        ${card('行情', kv([['收盤', px(r.c)], ['漲跌', pct(r.chgp)], ['成交量', int(r.vol) + ' 張'], ['含息報酬 1 月／3 月／1 年', `${G.pctR(r.r20)}／${G.pctR(r.r60)}／${G.pctR(r.r250)}`], ['含息報酬 3 年／5 年', `${G.pctR(r.r750)}／${G.pctR(r.r1250)}`], ['市值', r.cap ? int(r.cap) + ' 億' : '—']]))}
         ${card('籌碼', kv([['外資 5／20 日', `${sgi(i5.f)}／${sgi(i20.f)}`], ['投信 5／20 日', `${sgi(i5.t)}／${sgi(i20.t)}`], ['自營 5／20 日', `${sgi(i5.d)}／${sgi(i20.d)}`], ['主力動能', mo.v == null ? '—' : (mo.v > 0 ? '+' : '') + mo.v], ['千張大戶', r.big == null ? '—' : fmt(r.big) + '%']]))}
         ${card('基本面與估值', r.etf ? '<div class="mut small">ETF 無財報資料</div>' : kv([['月營收 YoY', pct(r.revyoy, 1)], ['累計 EPS', fmt(r.eps) + ' 元'], ['年化 ROE', r.roe == null ? '—' : fmt(r.roe, 1) + '%'], ['本益比／淨值比', `${r.pe ? fmt(r.pe, 1) : '—'}／${r.pb ? fmt(r.pb, 1) : '—'}`], ['殖利率', r.yld == null ? '—' : fmt(r.yld) + '%']]))}
       </div>
-      ${card('K 線（近 120 日，還原價）', '<canvas id="r-k"></canvas>')}
+      ${card('K 線（近 120 日，含息還原價）', '<canvas id="r-k"></canvas>')}
       ${card('AI 研判（透明規則模型）', nar.map(t => `<p style="margin:0 0 6px">${esc(t)}</p>`).join(''))}
       ${card('評分明細', G.GROUPS.map(([g, t, w]) => `<h3 style="margin:8px 0 2px">${t}　<span class="num">${sc.groups[g].score == null ? '資料不足' : fmt(sc.groups[g].score, 1) + ' / ' + w}</span></h3>` + sc.groups[g].items.map(i => `<div class="rule"><span>${i.name}</span><span class="pts num">${i.pts == null ? '—' : i.pts} / ${i.max}</span><span class="why">${i.why}</span></div>`).join('')).join(''))}
-      <div class="note">資料來源：臺灣證券交易所、證券櫃檯買賣中心、集保結算所公開資料（${date(G.meta.date)} 盤後）。${G.DISCLAIM}</div>
+      <div class="note">資料來源：臺灣證券交易所、證券櫃檯買賣中心、集保結算所公開資料（${date(G.meta.date)} 盤後）。${G.TR()}${G.DISCLAIM}</div>
     </div>`;
   G.kchart(document.getElementById('r-k'), s, { n: 120, ma: [20, 60], vol: true, mini: false });
   const dl = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
@@ -321,7 +321,7 @@ P.report = async (el, code) => {
   el.querySelector('#r-csv').addEventListener('click', () => {
     const ma5 = G.ind.sma(s.c, 5), ma20 = G.ind.sma(s.c, 20), ma60 = G.ind.sma(s.c, 60), kd = G.ind.kd(s.h, s.l, s.c), m = G.ind.macd(s.c), rs = G.ind.rsi(s.c), f = v => v == null ? '' : +v.toFixed(3);
     const lines = [[`${r.code} ${r.name}`, `資料日 ${G.meta.date}`, `綜合評分 ${sc.total}`, ...G.GROUPS.map(([g, t]) => `${t} ${sc.groups[g].score == null ? '' : sc.groups[g].score.toFixed(1)}`)].join(','),
-      '日期,開盤(還原),最高(還原),最低(還原),收盤(還原),成交量(張),MA5,MA20,MA60,K,D,DIF,MACD,柱狀體,RSI,外資(張),投信(張),自營商(張),融資餘額(張),融券餘額(張)'];
+      '日期,開盤(含息還原),最高(含息還原),最低(含息還原),收盤(含息還原),成交量(張),MA5,MA20,MA60,K,D,DIF,MACD,柱狀體,RSI,外資(張),投信(張),自營商(張),融資餘額(張),融券餘額(張)'];
     s.d.forEach((d, i) => lines.push([d, s.o[i], s.h[i], s.l[i], s.c[i], s.v[i], f(ma5[i]), f(ma20[i]), f(ma60[i]), f(kd.K[i]), f(kd.D[i]), f(m.dif[i]), f(m.sig[i]), f(m.hist[i]), f(rs[i]), s.f[i] ?? '', s.t[i] ?? '', s.dl[i] ?? '', s.mg[i] ?? '', s.ms[i] ?? ''].join(',')));
     dl(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }), base + '.csv');
   });
@@ -361,7 +361,7 @@ P.chain = async (el, code) => {
     ${nodes.map(n => `<a href="#/chain/${n.p.code}"><circle cx="${n.x}" cy="${n.y}" r="${rad(n.p.cap)}" fill="#fff" stroke="${col(n.p.chgp)}" stroke-width="3"/><text x="${n.x}" y="${n.y - 3}" text-anchor="middle" font-size="12" font-weight="700" fill="#17233B">${esc(n.p.name.slice(0, 5))}</text><text x="${n.x}" y="${n.y + 11}" text-anchor="middle" font-size="10.5" fill="#5C6A82">ρ ${n.c.toFixed(2)}</text></a>`).join('')}
     <circle cx="${cx}" cy="${cy}" r="${rad(r.cap) + 6}" fill="#14213D"/><text x="${cx}" y="${cy - 3}" text-anchor="middle" font-size="14" font-weight="800" fill="#fff">${esc(r.name.slice(0, 5))}</text><text x="${cx}" y="${cy + 13}" text-anchor="middle" font-size="11" fill="#F2C94C">${r.code}</text></svg>`;
   el.innerHTML = G.head(r, '產業星鏈') + `<div class="grid g2">${card(`${esc(r.ind)}：與 ${esc(r.name)} 走勢最相關的同業`, svg + '<div class="small mut">圓圈大小＝市值、外框顏色＝當日漲跌（紅漲綠跌）、連線粗細＝相關係數 ρ。點任一公司可換成中心。</div>')}
-    ${card('同業對照', `<div class="tblwrap"><table class="t"><tr><th>公司</th><th class="n">ρ</th><th class="n">漲跌</th><th class="n">近 20 日</th><th class="n">本益比</th><th class="n">市值（億）</th></tr>
+    ${card('同業對照', `<div class="tblwrap"><table class="t"><tr><th>公司</th><th class="n">ρ</th><th class="n">漲跌</th><th class="n">近 1 月（含息）</th><th class="n">本益比</th><th class="n">市值（億）</th></tr>
       <tr style="background:var(--soft)"><td><b class="num">${r.code}</b> ${esc(r.name)}</td><td class="n">—</td><td class="n">${pct(r.chgp)}</td><td class="n">${pct(r.r20, 1)}</td><td class="n">${r.pe ? fmt(r.pe, 1) : '—'}</td><td class="n">${r.cap ? int(r.cap) : '—'}</td></tr>
       ${peers.map(([p, c]) => `<tr class="click" data-go="${G.href('ov', p.code)}"><td><b class="num">${p.code}</b> ${esc(p.name)}</td><td class="n">${c.toFixed(2)}</td><td class="n">${pct(p.chgp)}</td><td class="n">${pct(p.r20, 1)}</td><td class="n">${p.pe ? fmt(p.pe, 1) : '—'}</td><td class="n">${p.cap ? int(p.cap) : '—'}</td></tr>`).join('')}</table></div>`)}</div>
     ${G.src('「星鏈」的連結是：同一個官方產業別（證交所／櫃買公司基本資料）＋近 250 個交易日的日報酬相關係數。它不是上下游供應鏈關係——官方沒有免費、可機讀的供應鏈資料，本站不自行編造。')}`;
@@ -371,7 +371,7 @@ P.chain = async (el, code) => {
 /* ============ 11. 產業比較 ============ */
 P.indcmp = async el => {
   const inds = await G.load('industry.json'), cur = G.row[G.st.code], st = G.ls.get('indsort', { k: 'r20', d: -1 });
-  const cols = [['n', '家數'], ['chgp', '當日'], ['r5', '5 日'], ['r20', '20 日'], ['r60', '60 日'], ['r250', '250 日'], ['pe', '本益比'], ['pb', '淨值比'], ['yld', '殖利率'], ['revyoy', '營收 YoY'], ['roe', 'ROE'], ['i5', '法人 5 日（張）'], ['val', '成交值（億）']];
+  const cols = [['n', '家數'], ['chgp', '當日'], ['r5', '5 日含息'], ['r20', '1 月含息'], ['r60', '3 月含息'], ['r250', '1 年含息'], ['pe', '本益比'], ['pb', '淨值比'], ['yld', '殖利率'], ['revyoy', '營收 YoY'], ['roe', 'ROE'], ['i5', '法人 5 日（張）'], ['val', '成交值（億）']];
   const list = inds.slice().sort((a, b) => ((a[st.k] ?? -1e9) - (b[st.k] ?? -1e9)) * st.d);
   const isPct = k => ['chgp', 'r5', 'r20', 'r60', 'r250', 'revyoy'].includes(k);
   const cellv = (x, k) => x[k] == null ? '—' : isPct(k) ? pct(x[k], 1) : k === 'i5' ? sgi(x[k]) : k === 'n' ? x[k] : fmt(x[k], 1);
@@ -379,11 +379,11 @@ P.indcmp = async el => {
   const rank = (k, desc = true) => { const v = mates.filter(r => r[k] != null).sort((a, b) => desc ? b[k] - a[k] : a[k] - b[k]); const i = v.findIndex(r => r.code === cur.code); return i < 0 ? '—' : `第 ${i + 1} / ${v.length}`; };
   const top = list.slice().sort((a, b) => (b.r20 ?? -99) - (a.r20 ?? -99));
   el.innerHTML = `<div class="page-h"><div><div class="sub">個股 AI 分析</div><h1>產業比較</h1></div></div>
-    ${mine && cur ? card(`${esc(cur.name)} 在「${esc(mine.ind)}」（${mine.n} 家）的排名`, `<div class="stats">${stat('市值', rank('cap'))}${stat('近 20 日報酬', rank('r20'))}${stat('月營收 YoY', rank('revyoy'))}${stat('年化 ROE', rank('roe'))}${stat('殖利率', rank('yld'))}${stat('本益比（低→高）', rank('pe', false))}</div>`) : ''}
-    ${card('各產業近 20 日報酬中位數', '<canvas id="ind-cv"></canvas>', null)}
+    ${mine && cur ? card(`${esc(cur.name)} 在「${esc(mine.ind)}」（${mine.n} 家）的排名`, `<div class="stats">${stat('市值', rank('cap'))}${stat('近 1 月含息報酬', rank('r20'))}${stat('月營收 YoY', rank('revyoy'))}${stat('年化 ROE', rank('roe'))}${stat('殖利率', rank('yld'))}${stat('本益比（低→高）', rank('pe', false))}</div>`) : ''}
+    ${card('各產業近 1 月含息報酬中位數', '<canvas id="ind-cv"></canvas>', null)}
     <section class="card" style="margin-top:14px"><h2>產業一覽（中位數，點欄位排序）</h2><div class="tblwrap"><table class="t" id="ind-t"><tr><th>產業</th>${cols.map(([k, t]) => `<th class="n" data-sort="${k}">${t}${st.k === k ? (st.d < 0 ? ' ▼' : ' ▲') : ''}</th>`).join('')}<th>市值前幾大</th></tr>
       ${list.map(x => `<tr ${mine && x.ind === mine.ind ? 'style="background:var(--acc-soft)"' : ''}><td><b>${esc(x.ind)}</b></td>${cols.map(([k]) => `<td class="n">${cellv(x, k)}</td>`).join('')}<td>${x.top.slice(0, 4).map(c => `<a href="${G.href('ov', c)}">${esc(G.nameOf(c))}</a>`).join('、')}</td></tr>`).join('')}</table></div></section>
-    ${G.src('產業別採官方分類（證交所、櫃買公司基本資料／月營收彙總表）。報酬、本益比、殖利率、ROE 為該產業各公司的中位數；法人買賣超與成交值為加總。不含 ETF。')}`;
+    ${G.src('產業別採官方分類（證交所、櫃買公司基本資料／月營收彙總表）。報酬、本益比、殖利率、ROE 為該產業各公司的中位數；法人買賣超與成交值為加總。不含 ETF。' + G.TR())}`;
   G.plot(document.getElementById('ind-cv'), top.map(x => x.ind.replace(/工業|業$/, '').slice(0, 4)), [{ h: 200, series: [{ type: 'bar', data: top.map(x => x.r20), sign: true }], fmt: v => v.toFixed(0) + '%' }]);
   el.querySelector('#ind-t').addEventListener('click', e => { const th = e.target.closest('th[data-sort]'); if (!th) return; const k = th.dataset.sort; G.ls.set('indsort', { k, d: st.k === k ? -st.d : -1 }); G.st.keepScroll = window.scrollY; G.route(); });
 };
@@ -473,7 +473,7 @@ P.news = async (el, code) => {
 P.about = async el => {
   const m = G.meta, rg = m.range, st = Object.entries(m.status || {});
   el.innerHTML = `<div class="page-h"><div><div class="sub">股海萬事通 v${m.version}</div><h1>資料與模型說明</h1></div></div><div class="stack">
-    ${card('資料範圍', kv([['資料日（盤後）', date(m.date)], ['建置時間', m.built], ['收錄證券', `${m.counts.all} 檔（個股 ${m.counts.stock}、ETF ${m.counts.etf}）`], ['ETF', `上市 ${m.counts.etf_L}、上櫃 ${m.counts.etf_O}`], ['行情區間', `${date(rg.from)}～${date(rg.to)}（${rg.days} 個交易日）`], ['三大法人', rg.inst_from ? date(rg.inst_from) + ' 起' : '—'], ['融資融券', rg.margin_from ? date(rg.margin_from) + ' 起' : '—'], ['ETF 淨值歷史', rg.nav_from ? date(rg.nav_from) + ' 起（自建置日累積）' : '—'], ['集保股權分散', rg.tdcc.length ? `${rg.tdcc.length} 週（${date(rg.tdcc[0])} 起累積）` : '—'], ['ETF 前十大持股', rg.hold_months.length ? `${G.ym(rg.hold_months[0])}～${G.ym(rg.hold_months[rg.hold_months.length - 1])}，對應到 ${rg.hold_matched} 檔` : '—'], ['ETF 年度總費用率', rg.fee_year ? `${rg.fee_year} 年，對應到 ${rg.fee_matched} 檔` : '無資料']]))}
+    ${card('資料範圍', kv([['資料日（盤後）', date(m.date)], ['建置時間', m.built], ['收錄證券', `${m.counts.all} 檔（個股 ${m.counts.stock}、ETF ${m.counts.etf}）`], ['ETF', `上市 ${m.counts.etf_L}、上櫃 ${m.counts.etf_O}`], ['行情區間（含息報酬用）', `${date(rg.from)}～${date(rg.to)}（${rg.days} 個交易日${rg.holes ? `，回補中尚有 ${rg.holes} 處缺日` : ''}）`], ['K 線與回測區間', `最近 ${rg.k_days} 個交易日`], ['三大法人', rg.inst_from ? date(rg.inst_from) + ' 起' : '—'], ['融資融券', rg.margin_from ? date(rg.margin_from) + ' 起' : '—'], ['ETF 淨值歷史', rg.nav_from ? date(rg.nav_from) + ' 起（自建置日累積）' : '—'], ['集保股權分散', rg.tdcc.length ? `${rg.tdcc.length} 週（${date(rg.tdcc[0])} 起累積）` : '—'], ['ETF 前十大持股', rg.hold_months.length ? `${G.ym(rg.hold_months[0])}～${G.ym(rg.hold_months[rg.hold_months.length - 1])}，對應到 ${rg.hold_matched} 檔` : '—'], ['ETF 年度總費用率', rg.fee_year ? `${rg.fee_year} 年，對應到 ${rg.fee_matched} 檔` : '無資料']]))}
     ${card('資料來源與本次更新狀態', `<div class="tblwrap"><table class="t"><tr><th>來源</th><th>狀態</th><th class="n">筆數</th><th>備註</th><th>時間</th></tr>${st.map(([k, v]) => `<tr><td style="white-space:normal">${esc(k)}</td><td>${v.ok ? '<span class="badge L">成功</span>' : '<span class="badge new">失敗</span>'}</td><td class="n">${v.n ?? '—'}</td><td style="white-space:normal">${esc(v.msg || '')}</td><td class="num">${esc(v.at)}</td></tr>`).join('')}</table></div>`)}
     ${card('誠實聲明', `<ul style="margin:0;padding-left:20px;line-height:1.9">
       <li>全部是<b>盤後資料</b>，每個交易日約 17:30 更新（融資融券較晚公布，22:45 再補一次）；不是即時報價。</li>
@@ -481,6 +481,8 @@ P.about = async el => {
       <li>ETF 淨值歷史、集保大戶週變化、月營收與財報歷史，都是<b>自建置日起累積</b>，建置前的不補。</li>
       <li>ETF 總費用率採公會「各項費用比率」全年合計；拿不到就標「無資料」。管理費、保管費另列，兩者不能互相代替。</li>
       <li>規模＝發行單位數 × 淨值的估算；殖利率＝近 12 個月已除息配息合計 ÷ 最新收盤價。</li>
+      <li><b>報酬一律是含息還原口徑</b>（配息在除息日以參考價再投入）：優先用官方「除權除息計算結果表」與「ETF 分割(反分割)恢復買賣參考價」，沒有官方列的日子用當日官方漲跌基準回推。價格跳動超過 20% 卻找不到官方依據時，不會默默當成漲跌，而是在該檔頁面標示「含息還原可能不完整」。歷史不夠長的期間顯示「資料不足」。</li>
+      <li>配息行事曆的「已公告」與「推估」分開兩頁；推估只依歷史月份，不是公告。填息、月現金流都是回顧計算，不代表未來。</li>
       <li>不提供買賣建議、不預測漲跌、不設目標價。評分是透明規則的機械計算，不是任何人的專有 AI 模型。</li></ul>`)}
     ${card('評分規則全表', `<div class="tblwrap"><table class="t"><tr><th>面向（權重）</th><th>規則</th><th class="n">滿分</th><th>給分方式</th></tr>${G.GROUPS.map(([g, t, w]) => G.RULES.filter(x => x.g === g).map(x => `<tr><td>${t}（${w}）</td><td>${x.name}</td><td class="n">${x.max}</td><td style="white-space:normal">${x.rule}</td></tr>`).join('')).join('')}</table></div>`)}
     ${Object.keys(m.delisted || {}).length ? card('已下市移除的 ETF', Object.entries(m.delisted).map(([c, v]) => `<span class="chip">${c} ${esc(v.name || '')}（${date(v.removed)} 移除）</span>`).join(' ')) : ''}

@@ -54,6 +54,11 @@ def twse_quotes(d):
     return q, names
 
 
+def compact(q):
+    """較舊的日子只留 [收盤, 漲跌, 成交張數]（只用來算長期含息報酬，不畫 K 線），檔案小很多。"""
+    return {c: [r[3], r[6], int(round((r[4] or 0) / 1000))] for c, r in q.items() if r[3] is not None}
+
+
 def tpex_quotes(d):
     j = get_json(f"{TPEX}/afterTrading/dailyQuotes?date={_slash(d)}&type=AL&response=json")
     tbls = j.get("tables") or []
@@ -260,14 +265,36 @@ def tpex_etf_spec(code, ty):
 
 # ---------------------------------------------------------------- 配息 / 除權息
 def twse_etf_div(start, end):
-    """[(code, 除息日, 發放日, 金額)]"""
+    """證交所「ETF 收益分配」：[(code, 除息日, 發放日, 金額或 None)]。金額 None＝已公告日期但金額未公告。"""
     j = get_json(f"{TWSE}/ETF/etfDiv?stkNo=&startDate={start}&endDate={end}&response=json")
     out = []
     for r in j.get("data") or []:
-        amt = num(r[5])
         ex = roc_to_ymd(r[2])
-        if ex and amt is not None:
-            out.append((r[0].strip(), ex, roc_to_ymd(r[4]) or "", amt))
+        if ex:
+            out.append((strip(r[0]), ex, roc_to_ymd(r[4]) or "", num(r[5])))
+    return out
+
+
+def twse_etf_splits(start, end):
+    """證交所「ETF 分割(反分割)恢復買賣參考價格」：[(恢復買賣日, code, 停止買賣前收盤, 恢復買賣參考價, 類別)]"""
+    j = get_json(f"{TWSE}/split/TWTCAU?startDate={start}&endDate={end}&response=json")
+    out = []
+    for r in j.get("data") or []:
+        d, prev, ref = roc_to_ymd(r[0]), num(r[4]), num(r[5])
+        if d and prev and ref:
+            kind = strip(r[3]) or ("分割" if ref < prev else "反分割")
+            out.append((d, strip(r[1]), prev, ref, kind))
+    return out
+
+
+def tpex_etf_div():
+    """櫃買中心 ETF InfoHub 收益分配（近兩個月含未來已公告）：[(code, 除息日, 發放日, 金額或 None, 基金統編)]"""
+    out = []
+    for r in get_json("https://info.tpex.org.tw/api/etfDiv"):
+        ex = str(r.get("ExDivDate") or "").strip()
+        if len(ex) == 8 and r.get("stockNo"):
+            out.append((str(r["stockNo"]).strip(), ex, str(r.get("PayDate") or "").strip(), num(r.get("DisAmount")),
+                        str(r.get("fundCode") or "").strip()))
     return out
 
 

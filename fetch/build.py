@@ -17,7 +17,7 @@ from common import ROOT, STORE, TZ, day_list, load, load_day, parse_ymd, r2  # n
 
 DIST = Path(os.environ.get("GUHAI_DIST", ROOT / "dist"))
 MAX_DAYS = int(os.environ.get("SERIES_DAYS", "560"))
-VERSION = "1.0"
+VERSION = "1.1"
 
 IND = {"01": "水泥工業", "02": "食品工業", "03": "塑膠工業", "04": "紡織纖維", "05": "電機機械", "06": "電器電纜",
        "08": "玻璃陶瓷", "09": "造紙工業", "10": "鋼鐵工業", "11": "橡膠工業", "12": "汽車工業", "14": "建材營造",
@@ -110,16 +110,21 @@ def vola(c, n=20):
 
 # ------------------------------------------------------------ 讀取每日資料 -> 序列
 def load_series():
-    days = day_list()[-MAX_DAYS:]
+    """S＝近 MAX_DAYS 日的完整序列（K 線、法人、融資）；L＝全部回補日的 [日期, 收盤, 漲跌]（算長期含息報酬）。"""
+    all_days = day_list()
+    short = set(all_days[-MAX_DAYS:])
     S = defaultdict(lambda: {k: [] for k in ("d", "o", "h", "l", "c", "v", "val", "chg", "f", "t", "dl", "mg", "ms")})
+    L = defaultdict(lambda: {"d": [], "c": [], "chg": []})
     market, names, oshares, pe, navs = {}, {}, {}, {}, defaultdict(list)
     latest = None
+    loaded = []
     have = {"inst": None, "margin": None, "nav": None}
-    for d in days:
+    for d in all_days:
         day = load_day(d)
         if "tq" not in day:
             continue
         latest = d
+        loaded.append(d)
         for mk, qk, ik, mgk in (("L", "tq", "ti", "tm"), ("O", "oq", "oi", "om")):
             q, inst, mg = day.get(qk) or {}, day.get(ik), day.get(mgk)
             if inst and not have["inst"]:
@@ -127,10 +132,21 @@ def load_series():
             if mg and not have["margin"]:
                 have["margin"] = d
             for code, r in q.items():
+                if len(r) == 3:                      # 精簡格式 [收盤, 漲跌, 張數]
+                    if r[0] is None:
+                        continue
+                    lg = L[code]
+                    lg["d"].append(d); lg["c"].append(r[0]); lg["chg"].append(r[1])
+                    market[code] = mk
+                    continue
                 if r[3] is None or r[0] is None:
                     continue
-                s = S[code]
                 market[code] = mk
+                lg = L[code]
+                lg["d"].append(d); lg["c"].append(r[3]); lg["chg"].append(r[6])
+                if d not in short:
+                    continue
+                s = S[code]
                 s["d"].append(d)
                 s["o"].append(r[0]); s["h"].append(r[1]); s["l"].append(r[2]); s["c"].append(r[3])
                 s["v"].append(int(round(r[4] / 1000))); s["val"].append(r[5]); s["chg"].append(r[6])
@@ -170,9 +186,28 @@ def load_series():
             s[k].append(p)
         for k, val in (("v", 0), ("val", 0), ("chg", None), ("f", None), ("t", None), ("dl", None), ("mg", None), ("ms", None)):
             s[k].append(val)
+        if not L[code]["d"] or L[code]["d"][-1] != latest:
+            L[code]["d"].append(latest); L[code]["c"].append(p); L[code]["chg"].append(None)
         market[code] = e.get("m", "L")
         names[code] = [e.get("name", code), market[code]]
-    return days, latest, S, market, names, oshares, pe, navs, have
+    return loaded, latest, S, L, market, names, oshares, pe, navs, have
+
+
+def find_holes(loaded):
+    """回補尚未補到的交易日（兩個已載入日之間、非休市的平日）。跨越缺口時不能用『漲跌基準』推算事件。"""
+    closed = set(load("closed.json", []) or [])
+    prev_ok = {}
+    for a, b in zip(loaded, loaded[1:]):
+        d = parse_ymd(a) + dt.timedelta(days=1)
+        end = parse_ymd(b)
+        gap = False
+        while d < end:
+            if d.weekday() < 5 and d.strftime("%Y%m%d") not in closed:
+                gap = True
+                break
+            d += dt.timedelta(days=1)
+        prev_ok[b] = (a, not gap)
+    return prev_ok
 
 
 def nav_rows(nv, days):
@@ -186,32 +221,71 @@ def nav_rows(nv, days):
     return [[x[0], x[2], x[3], x[4], official.get(x[0])] for x in nv]
 
 
-def adjust(s, exrows):
-    """依官方除權息參考價還原；另以『漲跌基準 ≠ 前收』偵測分割／減資。回傳事件表並就地改寫 o/h/l/c。"""
-    n = len(s["c"])
-    fac = [1.0] * n
-    events = []
+SPLIT_WORDS = ("分割", "減資", "面額")
+
+
+def adjust(lg, exrows, prev_ok):
+    """含息還原（配息再投入口徑）。對長序列 lg 逐日找「當日參考價 ÷ 前一交易日收盤」的還原係數：
+      1) 官方表：除權除息計算結果表、ETF 分割(反分割)恢復買賣參考價（用表內自帶的前收與參考價，不受缺日影響）
+      2) 沒有官方列時，用當日官方漲跌回推參考價（收盤 − 漲跌）；只在前一筆確實是前一交易日時才用
+      3) 兩者都沒有、價格卻跳動超過 20% → 記為 gap（無法確認，含息報酬可能不完整）
+    回傳 (events, cumf, splitf, gaps)；cumf[i]＝第 i 日價格要乘的還原係數，splitf 只含分割類事件（算填息用）。"""
+    d, c, chg = lg["d"], lg["c"], lg["chg"]
+    n = len(c)
+    fac, sfac = [1.0] * n, [1.0] * n
+    events, gaps = [], []
     for i in range(1, n):
-        d, prev = s["d"][i], s["c"][i - 1]
+        prev = c[i - 1]
         f, kind = None, None
-        ex = exrows.get(d) if exrows else None
+        ex = exrows.get(d[i]) if exrows else None
+        adjacent = prev_ok.get(d[i], (None, False)) == (d[i - 1], True)
         if ex and ex[0] and ex[1] and ex[0] > 0:
             f, kind = ex[1] / ex[0], ex[3] or "除權息"
-        elif s["chg"][i] is not None and prev:
-            ref = s["c"][i] - s["chg"][i]
-            if ref > 0 and abs(ref / prev - 1) > 0.085:
-                f, kind = ref / prev, "分割/減資等（由漲跌基準推算）"
+        elif chg[i] is not None and prev and adjacent:
+            ref = c[i] - chg[i]
+            if ref > 0 and abs(ref / prev - 1) > 0.003:
+                f = ref / prev
+                kind = "分割／減資等（依當日漲跌基準推算）" if abs(f - 1) > 0.15 else "除權息（依當日漲跌基準推算）"
+        elif chg[i] is None and prev and adjacent and abs(c[i] / prev - 1) > 0.2:
+            gaps.append([d[i], round((c[i] / prev - 1) * 100, 1)])
         if f and 0.02 < f < 50 and abs(f - 1) > 1e-6:
             fac[i] = f
-            events.append([d, round(f, 6), kind])
-    cum = 1.0
-    cumf = [1.0] * n
+            if any(w in kind for w in SPLIT_WORDS):
+                sfac[i] = f
+            events.append([d[i], round(f, 6), kind])
+    cumf, splitf = [1.0] * n, [1.0] * n
+    cum = scum = 1.0
     for i in range(n - 1, 0, -1):
         cum *= fac[i]
-        cumf[i - 1] = cum
-    for k in ("o", "h", "l", "c"):
-        s[k] = [px(v * cf) for v, cf in zip(s[k], cumf)]
-    return events
+        scum *= sfac[i]
+        cumf[i - 1], splitf[i - 1] = cum, scum
+    return events, cumf, splitf, gaps
+
+
+def max_dd(c):
+    peak, mdd = None, 0.0
+    for v in c:
+        peak = v if peak is None or v > peak else peak
+        if peak:
+            mdd = min(mdd, v / peak - 1)
+    return mdd * 100 if c else None
+
+
+def fill_records(lg, splitf, divs, prev_ok):
+    """填息紀錄：除息日起第幾個交易日，收盤價首次 ≥ 除息前一交易日收盤價（分割已還原、未含息）。
+    回傳 [[除息日, 配息, 除息前收盤, 填息天數或 None, 已過交易日數]]"""
+    d, n = lg["d"], len(lg["d"])
+    idx = {x: i for i, x in enumerate(d)}
+    rs = [v * f for v, f in zip(lg["c"], splitf)]
+    out = []
+    for exd, pay, amt in divs:
+        i = idx.get(exd)
+        if i is None or i == 0 or not amt or prev_ok.get(exd, (None, False)) != (d[i - 1], True):
+            continue
+        base = rs[i - 1]
+        days = next((j - i + 1 for j in range(i, n) if rs[j] >= base - 1e-9), None)
+        out.append([exd, amt, px(base), days, n - i])
+    return out
 
 
 # ------------------------------------------------------------ ETF 分類（多標籤，依名稱＋指數）
@@ -339,7 +413,7 @@ def classify(code, e, m):
     tags["費用率"] = [bucket(m.get("ter"), [0.2, 0.5, 1.0], ["<0.2%", "0.2–0.5%", "0.5–1%", "≥1%"])]
     tags["成立年限"] = [bucket(m.get("age"), [1, 3, 5, 10], ["未滿1年", "1–3年", "3–5年", "5–10年", "10年以上"])]
     rb = lambda v: bucket(v, [-10, 0, 10, 20], ["跌逾10%", "跌0–10%", "漲0–10%", "漲10–20%", "漲逾20%"], "資料不足")  # noqa: E731
-    tags["近1月漲跌"], tags["近3月漲跌"], tags["近1年漲跌"] = [rb(m.get("r20"))], [rb(m.get("r60"))], [rb(m.get("r250"))]
+    tags["近1月漲跌（含息）"], tags["近3月漲跌（含息）"], tags["近1年漲跌（含息）"] = [rb(m.get("r20"))], [rb(m.get("r60"))], [rb(m.get("r250"))]
     tags["風險"] = [bucket(m.get("vola"), [10, 20, 35], ["低波動（<10%）", "中波動（10–20%）", "高波動（20–35%）", "極高波動（≥35%）"], "資料不足")]
     tags["折溢價"] = [bucket(m.get("prem"), [-1, 0, 1], ["折價逾1%", "折價0–1%", "溢價0–1%", "溢價逾1%"])]
     tags["成交量"] = [bucket(m.get("vol20"), [100, 1000, 10000], ["日均<100張", "日均100–1千張", "日均1千–1萬張", "日均≥1萬張"], "資料不足")]
@@ -352,7 +426,7 @@ def classify(code, e, m):
 TAG_GROUPS = [
     ["市場與類型", ["市場與類型"]],
     ["投資方向", ["投資方向", "各市場", "債券類"]],
-    ["進階細分", ["配息頻率", "殖利率", "發行公司", "規模", "費用率", "成立年限", "近1月漲跌", "近3月漲跌", "近1年漲跌", "風險",
+    ["進階細分", ["配息頻率", "殖利率", "發行公司", "規模", "費用率", "成立年限", "近1月漲跌（含息）", "近3月漲跌（含息）", "近1年漲跌（含息）", "風險",
               "折溢價", "成交量", "台積電占比", "集中度", "債券年期", "債券信用", "主動式發行公司", "主動式經理人"]],
 ]
 TAG_ORDER = {
@@ -424,7 +498,9 @@ def main():
         if f.is_file():
             shutil.copy(f, DIST / f.name)
 
-    days, latest, S, market, names, oshares, pe, navs, have = load_series()
+    days, latest, S, L, market, names, oshares, pe, navs, have = load_series()
+    prev_ok = find_holes(days)
+    n_holes = sum(1 for v in prev_ok.values() if not v[1])
     if not latest:
         print("store 內沒有任何交易日資料，無法建置")
         sys.exit(1)
@@ -466,16 +542,21 @@ def main():
 
     # ---------------- 個股／ETF 序列與指標 ----------------
     KEYS = ["code", "name", "m", "etf", "ind", "c", "chg", "chgp", "vol", "val", "cap", "r5", "r20", "r60", "r120", "r250",
-            "ma20", "ma60", "rsi", "k", "d", "macdh", "volr", "f5", "t5", "d5", "i5", "i20", "i5p", "mg5", "big", "bigchg",
-            "pe", "pb", "yld", "revyoy", "revcyoy", "eps", "opm", "roe", "debt", "vola", "hi52", "lo52", "n"]
+            "r750", "r1250", "ma20", "ma60", "rsi", "k", "d", "macdh", "volr", "f5", "t5", "d5", "i5", "i20", "i5p", "mg5", "big", "bigchg",
+            "pe", "pb", "yld", "revyoy", "revcyoy", "eps", "opm", "roe", "debt", "vola", "hi52", "lo52", "n", "ln", "gaps"]
     rows, M = [], {}
     rets_for_corr = {}
-    events_all = {}
+    events_all, ADJ = {}, {}
     for code in universe:
-        s = S[code]
+        s, lg = S[code], L[code]
         raw_c, raw_chg = s["c"][-1], s["chg"][-1]
-        events = adjust(s, exright.get(code))
+        events, cumf, splitf, gaps = adjust(lg, exright.get(code), prev_ok)
         events_all[code] = events
+        fmap = dict(zip(lg["d"], cumf))
+        for k in ("o", "h", "l", "c"):
+            s[k] = [px(v * fmap.get(dd_, 1.0)) for v, dd_ in zip(s[k], s["d"])]
+        lc = [v * f for v, f in zip(lg["c"], cumf)]          # 含息還原收盤（長序列）
+        ADJ[code] = {"lc": lc, "splitf": splitf, "gaps": gaps}
         c, n = s["c"], len(s["c"])
         info = company.get(code, {})
         ind = "ETF" if code in etf_set else (ind_names.get(code) or IND.get(info.get("ind", ""), "") or "其他／未分類")
@@ -508,7 +589,8 @@ def main():
         m = dict(code=code, name=names[code][0], m=market[code], etf=1 if code in etf_set else 0, ind=ind, c=raw_c, chg=raw_chg,
                  chgp=r2(raw_chg / (raw_c - raw_chg) * 100) if (raw_chg is not None and raw_c - raw_chg) else None,
                  vol=s["v"][-1], val=r2(s["val"][-1] / 1e8, 2), cap=r2(cap, 1),
-                 r5=r2(ret(c, 5)), r20=r2(ret(c, 20)), r60=r2(ret(c, 60)), r120=r2(ret(c, 120)), r250=r2(ret(c, 250)),
+                 r5=r2(ret(lc, 5)), r20=r2(ret(lc, 20)), r60=r2(ret(lc, 60)), r120=r2(ret(lc, 120)), r250=r2(ret(lc, 250)),
+                 r750=r2(ret(lc, 750)), r1250=r2(ret(lc, 1250)), ln=len(lc), gaps=len(gaps),
                  ma20=px(ma20), ma60=px(ma60), rsi=r2(rsi(c), 1), k=r2(kk, 1), d=r2(dd, 1), macdh=r2(macd_hist(c), 3),
                  volr=r2(s["v"][-1] / v20, 2) if v20 else None, f5=f5 if has_inst else None, t5=t5 if has_inst else None,
                  d5=d5 if has_inst else None, i5=i5 if has_inst else None, i20=i20 if has_inst else None,
@@ -579,7 +661,9 @@ def main():
             "code": code, "name": m["name"], "m": m["m"], "etf": m["etf"], "ind": m["ind"],
             "d": s["d"], "o": s["o"], "h": s["h"], "l": s["l"], "c": s["c"], "v": s["v"],
             "f": s["f"], "t": s["t"], "dl": s["dl"], "mg": s["mg"], "ms": s["ms"],
-            "raw": [m["c"], m["chg"]], "events": events_all[code],
+            "raw": [m["c"], m["chg"]], "events": [e for e in events_all[code] if e[0] >= s["d"][0]],
+            "adj": {"n": len(L[code]["d"]), "from": L[code]["d"][0], "gaps": ADJ[code]["gaps"], "events": len(events_all[code]),
+                    "r": {k: m[k] for k in ("r5", "r20", "r60", "r120", "r250", "r750", "r1250")}},
             "info": {k: info.get(k) for k in ("full", "chair", "listed", "est", "site", "cap", "shares")} if info else None,
             "rev": rev_hist.get(code, [])[-36:], "fin": fin_hist.get(code, [])[-12:],
             "news": sorted(news.get(code, []), key=lambda r: (r[0], r[1]), reverse=True)[:30],
@@ -616,7 +700,7 @@ def main():
         i = company.get(scode, {}).get("ind", "")
         return ind_names.get(scode) or IND.get(i) or None
 
-    etf_rows = []
+    etf_rows, cal_up, cal_proj, cal_cash = [], [], [], {}
     for code in etf_codes:
         e, m, s = meta[code], M[code], S[code]
         nv = navs.get(code, [])
@@ -625,10 +709,15 @@ def main():
         nav = last_nav[3] if last_nav else None
         prem = last_nav[4] if last_nav else None
         aum = units * (nav or m["c"]) / 1e8 if units else None
-        dv = sorted(([d, v[0], v[1]] for d, v in etf_div.get(code, {}).items() if v[1]), reverse=True)
+        dv_all = etf_div.get(code, {})
+        dv = sorted(([d, v[0], v[1]] for d, v in dv_all.items() if v[1] and d <= latest), reverse=True)
+        upcoming = sorted([d, v[0], v[1]] for d, v in dv_all.items() if d > latest)
         cutoff = (ld - dt.timedelta(days=365)).strftime("%Y%m%d")
         d12 = [x for x in dv if cutoff < x[0] <= latest]
         yld = sum(x[2] for x in d12) / m["c"] * 100 if m["c"] else None
+        months12 = {}
+        for x in d12:
+            months12[str(int(x[0][4:6]))] = round(months12.get(str(int(x[0][4:6])), 0) + x[2], 4)
         spec = e.get("spec") or {}
         dist = spec.get("dist", "")
         n12 = len(d12)
@@ -670,8 +759,21 @@ def main():
         row = {"code": code, "name": m["name"], "m": m["m"], "issuer": tags["發行公司"][0], "index": e.get("index") or "",
                "c": m["c"], "chgp": m["chgp"], "nav": nav, "prem": prem, "aum": r2(aum, 1), "yld": r2(mm["yld"]),
                "freq": freq, "ter": fe["ter"] if fe else None, "r20": m["r20"], "r60": m["r60"], "r250": m["r250"],
+               "r750": m["r750"], "r1250": m["r1250"],
                "vol": m["vol"], "listed": e.get("listed"), "new": 1 if is_new else 0, "tags": tags}
         etf_rows.append(row)
+        horizon = (ld + dt.timedelta(days=75)).strftime("%Y%m%d")
+        for exd, pay, amt in upcoming:
+            if exd <= horizon:
+                cal_up.append([code, exd, pay, amt, m["c"], r2(amt / m["c"] * 100) if (amt and m["c"]) else None, freq])
+        up_months = {x[0][:6] for x in upcoming}
+        for x in d12:                                # 依近 12 個月實際除息月份推估下一年同月（非公告）
+            y, mo = int(x[0][:4]) + 1, x[0][4:6]
+            ym = f"{y}{mo}"
+            if ym > latest[:6] and ym not in up_months:
+                cal_proj.append([code, ym, x[0], x[2]])
+        if d12:
+            cal_cash[code] = {"n": m["name"], "c": m["c"], "f": freq, "y": r2(yld), "m": months12, "mk": m["m"]}
 
         # 成分股進出（相鄰兩期快照比對，僅前十大）
         changes = []
@@ -703,7 +805,15 @@ def main():
             "dist": dist, "fee": fe, "fee_year": fee["year"] if (fee and fe) else None,
             "c": m["c"], "chg": m["chg"], "chgp": m["chgp"], "vol": m["vol"], "nav": nav, "prem": prem,
             "navs": nav_rows(nv[-250:], days),
-            "r": {k: m[k] for k in ("r5", "r20", "r60", "r120", "r250")}, "vola": m["vola"],
+            "r": {k: m[k] for k in ("r5", "r20", "r60", "r120", "r250", "r750", "r1250")}, "vola": m["vola"],
+            "tr": {"d": L[code]["d"], "c": [round(v, 4) for v in ADJ[code]["lc"]]},
+            "adj": {"n": len(L[code]["d"]), "from": L[code]["d"][0], "gaps": ADJ[code]["gaps"],
+                    "events": [e for e in events_all[code]][-40:]},
+            "mdd250": r2(max_dd(ADJ[code]["lc"][-250:]), 1), "mddall": r2(max_dd(ADJ[code]["lc"]), 1),
+            "vola250": r2(vola(ADJ[code]["lc"], min(250, len(ADJ[code]["lc"]) - 1)), 1) if len(ADJ[code]["lc"]) > 30 else None,
+            "vol20": int(m["_vol20"]),
+            "fill": fill_records(L[code], ADJ[code]["splitf"], dv, prev_ok)[:24], "upcoming": upcoming,
+            "months": months12,
             "yld": r2(mm["yld"]), "freq": freq, "div12": r2(sum(x[2] for x in d12), 4), "divs": dv[:60],
             "hold_ym": yms[-1] if yms else None, "hold": cur_out, "sect": sorted(([k, r2(v)] for k, v in sect.items()), key=lambda x: -x[1]),
             "top10": r2(top10), "hold_changes": changes[::-1][:12], "hold_months": yms,
@@ -736,13 +846,15 @@ def main():
     wj("market.json", {"keys": KEYS, "rows": rows})
     wj("industry.json", industries)
     wj("etf.json", {"rows": etf_rows, "wall": wall})
+    wj("cal.json", {"date": latest, "up": sorted(cal_up, key=lambda r: (r[1], r[0])),
+                    "proj": sorted(cal_proj, key=lambda r: (r[1], r[0])), "cash": cal_cash})
     n_hold = sum(1 for c in etf_codes if holds.get(c))
     wj("meta.json", {
         "version": VERSION, "date": latest, "built": dt.datetime.now(TZ).strftime("%Y-%m-%d %H:%M"),
         "counts": {"etf": len(etf_codes), "etf_L": sum(1 for c in etf_codes if M[c]["m"] == "L"),
                    "etf_O": sum(1 for c in etf_codes if M[c]["m"] == "O"), "stock": len(universe) - len(etf_codes),
                    "all": len(universe)},
-        "range": {"from": days[0], "to": latest, "days": len(days), "inst_from": have["inst"], "margin_from": have["margin"],
+        "range": {"from": days[0], "to": latest, "days": len(days), "holes": n_holes, "k_days": min(len(days), MAX_DAYS), "inst_from": have["inst"], "margin_from": have["margin"],
                   "nav_from": have["nav"], "tdcc": tdcc_dates, "hold_months": sorted(hold_idx),
                   "hold_matched": n_hold, "fee_year": fee["year"] if fee else None, "fee_matched": len(fee_by_code),
                   "rev_months": sorted(f.stem for f in (STORE / "rev").glob("*.json")) if (STORE / "rev").exists() else [],

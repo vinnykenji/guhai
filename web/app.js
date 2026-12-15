@@ -1,4 +1,4 @@
-/* 股海萬事通 v1.0 — 核心：資料、搜尋、自動完成、路由、指標、評分、圖表 */
+/* 股海萬事通 v1.1 — 核心：資料、搜尋、自動完成、路由、指標、評分、圖表 */
 const G = window.G = { pages: {}, charts: [], cache: {}, st: {} };
 
 /* ---------- 小工具 ---------- */
@@ -153,15 +153,17 @@ G.pick = code => {
 };
 G.setCode = c => { if (G.nm[c]) { G.st.code = c; G.ls.set('code', c); } };
 G.renderNav = () => {
-  const page = G.st.page || 'ov', inEtf = page.startsWith('etf');
-  const n = G.meta.counts.etf, w = G.watch.list().length;
+  const page = G.st.page || 'ov', inEtf = page.startsWith('etf'), sub = inEtf ? (G.st.sub || '') : null;
+  const n = G.meta.counts.etf, w = G.watch.list().length, nc = G.ls.get('cmpetf', []).length;
   const link = ([k, t]) => `<a href="${G.href(k)}" class="${!inEtf && page === k ? 'on' : ''}">${t}${k === 'watch' && w ? `<span class="cnt">${w}</span>` : ''}</a>`;
   document.getElementById('nav').innerHTML =
-    `<a href="#/etf" class="etf-entry ${inEtf ? 'on' : ''}"><span>ETF介紹</span><span class="cnt num">${n} 檔</span></a>
+    `<a href="#/etf" class="etf-entry ${sub === '' ? 'on' : ''}"><span>ETF介紹</span><span class="cnt num">${n} 檔</span></a>
+     <a href="#/etf/cmp" class="etf-sub ${sub === 'cmp' ? 'on' : ''}"><span>ETF比較</span>${nc ? `<span class="cnt num">${nc}</span>` : ''}</a>
+     <a href="#/etf/cal" class="etf-sub ${sub === 'cal' ? 'on' : ''}"><span>配息行事曆</span></a>
      <div class="sec">個股 AI 分析</div>` + G.NAV.map(link).join('');
-  const m = [['etf', 'ETF', '▦', '#/etf'], ['ov', '總覽', '◧'], ['k', 'K線', '◫'], ['watch', '自選', '★'], ['more', '更多', '☰', '#more']];
-  document.getElementById('mnav').innerHTML = m.map(([k, t, ic, h]) =>
-    `<a href="${h || G.href(k)}" class="${k === 'etf' ? 'etf-entry ' : ''}${(k === 'etf' ? inEtf : !inEtf && page === k) ? 'on' : ''}"><span class="ic">${ic}</span>${t}</a>`).join('');
+  const m = [['etf', 'ETF', '▦', '#/etf', ''], ['etf', '比較', '⇄', '#/etf/cmp', 'cmp'], ['etf', '配息', '▤', '#/etf/cal', 'cal'], ['ov', '總覽', '◧'], ['watch', '自選', '★'], ['more', '更多', '☰', '#more']];
+  document.getElementById('mnav').innerHTML = m.map(([k, t, ic, h, sb]) =>
+    `<a href="${h || G.href(k)}" class="${k === 'etf' ? 'etf-entry ' : ''}${(k === 'etf' ? sub === sb : !inEtf && page === k) ? 'on' : ''}"><span class="ic">${ic}</span>${t}</a>`).join('');
   document.getElementById('side-foot').innerHTML = `資料日 ${G.date(G.meta.date)}（盤後）<br>來源：證交所、櫃買中心、集保、投信投顧公會<br><a href="#/about">資料與模型說明</a>`;
 };
 G.renderTop = () => {
@@ -183,6 +185,7 @@ G.route = async () => {
   try {
     if (page === 'etf') {
       G.st.page = 'etf';
+      G.st.sub = parts[1] === 'cmp' ? 'cmp' : parts[1] === 'cal' ? 'cal' : '';
       G.renderNav();
       await G.etfRoute(box, parts.slice(1));
       show();
@@ -253,7 +256,7 @@ G.RULES = [
   { g: 'tech', max: 6, name: '收盤站上 20 日均線', rule: '站上得 6 分', f: r => nn(r.ma20) ? (r.c >= r.ma20 ? 6 : 0) : null, why: r => `收盤 ${G.px(r.c)}／20MA ${G.px(r.ma20)}` },
   { g: 'tech', max: 6, name: '收盤站上 60 日均線', rule: '站上得 6 分', f: r => nn(r.ma60) ? (r.c >= r.ma60 ? 6 : 0) : null, why: r => `收盤 ${G.px(r.c)}／60MA ${G.px(r.ma60)}` },
   { g: 'tech', max: 4, name: '20 日均線高於 60 日均線', rule: '成立得 4 分', f: r => nn(r.ma20) && nn(r.ma60) ? (r.ma20 > r.ma60 ? 4 : 0) : null, why: r => `20MA ${G.px(r.ma20)}／60MA ${G.px(r.ma60)}` },
-  { g: 'tech', max: 4, name: '近 20 日報酬為正', rule: '> 0 得 4 分', f: r => nn(r.r20) ? (r.r20 > 0 ? 4 : 0) : null, why: r => `近 20 日 ${G.fmt(r.r20)}%` },
+  { g: 'tech', max: 4, name: '近 20 日含息報酬為正', rule: '> 0 得 4 分', f: r => nn(r.r20) ? (r.r20 > 0 ? 4 : 0) : null, why: r => `近 20 日含息報酬 ${G.fmt(r.r20)}%` },
   { g: 'tech', max: 4, name: 'RSI(14) 位置', rule: '50–70 得 4 分；40–50 或 70–80 得 2 分；其餘 0 分', f: r => nn(r.rsi) ? (r.rsi >= 50 && r.rsi <= 70 ? 4 : (r.rsi >= 40 && r.rsi <= 80 ? 2 : 0)) : null, why: r => `RSI ${G.fmt(r.rsi, 1)}` },
   { g: 'tech', max: 3, name: 'MACD 柱狀體為正', rule: '> 0 得 3 分', f: r => nn(r.macdh) ? (r.macdh > 0 ? 3 : 0) : null, why: r => `柱狀體 ${G.fmt(r.macdh, 3)}` },
   { g: 'tech', max: 3, name: 'KD：K 值高於 D 值', rule: 'K > D 得 3 分', f: r => nn(r.k) && nn(r.d) ? (r.k > r.d ? 3 : 0) : null, why: r => `K ${G.fmt(r.k, 1)}／D ${G.fmt(r.d, 1)}` },
@@ -271,7 +274,7 @@ G.RULES = [
   { g: 'val', max: 3, name: '殖利率', rule: '≥ 4% 得 3；≥ 2% 得 2；> 0 得 1', f: r => r.etf ? null : nn(r.yld) ? (r.yld >= 4 ? 3 : r.yld >= 2 ? 2 : r.yld > 0 ? 1 : 0) : null, why: r => `殖利率 ${G.fmt(r.yld)}%` },
   { g: 'val', max: 2, name: '股價淨值比', rule: '≤ 2 倍得 2；≤ 4 倍得 1', f: r => r.etf ? null : nn(r.pb) ? (r.pb <= 2 ? 2 : r.pb <= 4 ? 1 : 0) : null, why: r => `股價淨值比 ${G.fmt(r.pb)} 倍` },
   { g: 'risk', max: 3, name: '20 日年化波動度', rule: '< 40% 得 3；< 60% 得 2；其餘 0', f: r => nn(r.vola) ? (r.vola < 40 ? 3 : r.vola < 60 ? 2 : 0) : null, why: r => `年化波動 ${G.fmt(r.vola, 1)}%` },
-  { g: 'risk', max: 2, name: '距 52 週高點回落幅度', rule: '回落未達 30% 得 2 分', f: r => nn(r.hi52) && r.hi52 ? ((r.c / r.hi52 - 1) * 100 > -30 ? 2 : 0) : null, why: r => `距高點 ${G.fmt((r.c / r.hi52 - 1) * 100, 1)}%（期間內還原高點 ${G.px(r.hi52)}）` },
+  { g: 'risk', max: 2, name: '距 52 週高點回落幅度', rule: '回落未達 30% 得 2 分', f: r => nn(r.hi52) && r.hi52 ? ((r.c / r.hi52 - 1) * 100 > -30 ? 2 : 0) : null, why: r => `距高點 ${G.fmt((r.c / r.hi52 - 1) * 100, 1)}%（期間內含息還原高點 ${G.px(r.hi52)}）` },
   { g: 'risk', max: 3, name: '流動性（當日成交值）', rule: '≥ 1,000 萬元得 3 分', f: r => nn(r.val) ? (r.val >= 0.1 ? 3 : 0) : null, why: r => `成交值 ${G.fmt(r.val, 2)} 億元` },
   { g: 'risk', max: 2, name: '負債比（金融保險業不適用）', rule: '< 70% 得 2 分', f: r => r.etf || r.ind === '金融保險' || r.ind === '金融保險業' ? null : nn(r.debt) ? (r.debt < 70 ? 2 : 0) : null, why: r => `負債比 ${G.fmt(r.debt, 1)}%` }
 ];
@@ -423,6 +426,18 @@ G.head = (r, title, extra = '') => `<div class="page-h"><div>
       <span class="small mut">${G.date(G.meta.date)} 收盤（盤後資料）</span></div></div>
   <div class="tools">${r.etf ? `<a class="btn" href="#/etf/d/${r.code}">查看 ETF 詳情</a>` : ''}${extra}</div></div>`;
 G.src = t => `<div class="note">${t}</div>`;
+/* 含息還原（配息再投入）口徑的共用說明與缺漏警示 */
+G.TR = () => `報酬與走勢為<b>含息</b>還原口徑（配息再投入）：依證交所／櫃買「除權除息計算結果表」與證交所「ETF 分割(反分割)恢復買賣參考價」回推，沒有官方列的日子用當日官方漲跌基準推算；資料日 ${G.date(G.meta.date)}。`;
+G.nd = '<span class="faint">資料不足</span>';
+G.pctR = (x, d = 1) => x == null ? G.nd : G.pct(x, d);
+G.adjWarn = a => {
+  if (!a) return '';
+  const msg = [];
+  if (a.gaps && a.gaps.length) msg.push(`${a.gaps.map(g => `${G.date(g[0])}（${g[1] > 0 ? '+' : ''}${g[1]}%）`).join('、')} 有無法從官方資料確認的價格跳動（可能是減資、變更面額等），含息報酬在這之前的區間可能失真`);
+  if (G.meta.range.holes) msg.push(`歷史回補中，尚有 ${G.meta.range.holes} 處缺日，跨缺日的事件未能還原`);
+  return msg.length ? `<div class="note warn">含息還原可能不完整：${msg.join('；')}。本站不會用未還原價格冒充含息報酬，受影響的期間請保守看待。</div>` : '';
+};
+G.histNote = a => a ? `本檔含息序列共 ${a.n} 個交易日（${G.date(a.from)} 起）；長於這段的期間顯示「資料不足」。` : '';
 G.DISCLAIM = '本站不提供買賣建議、不預測漲跌；評分為透明規則模型的機械計算結果，僅供參考。';
 
 /* ---------- 啟動 ---------- */
