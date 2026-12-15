@@ -100,9 +100,18 @@ jobs:
           path: dist
       - id: deploy
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: 部署失敗時等一下再試一次
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 45
+
+      - id: deploy2
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v4
 
       - name: 還沒補完就自動接續下一輪
-        if: steps.mode.outputs.mode == 'full' || steps.mode.outputs.mode == 'mid'
+        if: ${{ !cancelled() && (steps.mode.outputs.mode == 'full' || steps.mode.outputs.mode == 'mid') }}
         env:
           GH_TOKEN: ${{ github.token }}
           CYCLE: ${{ github.event.inputs.cycle || '0' }}

@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import sources as S  # noqa: E402
+import common as C  # noqa: E402
 from common import (MAX_MINUTES, STATS, STATUS, T0, HOST_DOWN, day_list, guarded, load, load_day, mark, parse_ymd, used, save, save_day,  # noqa: E402
                     today, ymd)
 
@@ -349,12 +350,13 @@ def months_back(n):
             y, m = y - 1, 12
 
 
-def step_index():
+def step_index(per_month_run=None):
     """加權指數、櫃買指數的每日收盤與成交金額（官方按月提供）。當月每次更新，歷史月份每輪補一批。"""
     ix = load("index.json", {"T": {}, "O": {}, "done": {"T": [], "O": []}})
     cur = f"{TODAY.year}{TODAY.month:02d}"
     n_months = BACKFILL_DAYS // 30 + 2
-    for mkt, fn, per_run in (("T", S.twse_index_month, INDEX_MONTHS_PER_RUN), ("O", S.tpex_index_month, INDEX_MONTHS_PER_RUN)):
+    pr = INDEX_MONTHS_PER_RUN if per_month_run is None else per_month_run
+    for mkt, fn, per_run in (("T", S.twse_index_month, pr), ("O", S.tpex_index_month, pr)):
         todo = [ym for ym in months_back(n_months) if ym == cur or ym not in ix["done"][mkt]][:per_run + 1]
         n = 0
         for ym in todo:
@@ -543,15 +545,18 @@ def step(name):
 
 
 def main():
+    if not LIGHT and load("index.json") is None and C.MAX_MINUTES > 26:
+        C.MAX_MINUTES = 26      # 第一次建立大盤資料：這一輪縮短，先讓溫度計上線，回補由下一輪接續
+        print("首次建立大盤指數資料：本輪時間上限縮短為 26 分鐘")
     step("最新交易日")
     got = latest_days()
     mark("每日收盤行情／三大法人／融資融券（證交所、櫃買中心）", bool(got), len(got), f"最新交易日 {got[0] if got else '無'}")
     step("本益比與淨值")
     step_pe()
     step_nav()
+    step("大盤指數")
+    step_index(0 if LIGHT else INDEX_MONTHS_PER_RUN)
     if not LIGHT:
-        step("大盤指數")
-        step_index()
         step("ETF 清單與規格")
         step_etf_meta()
         step("除權息與配息")
@@ -564,7 +569,7 @@ def main():
         th = threading.Thread(target=step_sitca, daemon=True)
         th.start()
         backfill()
-        th.join(timeout=max(60, (0.97 - used()) * MAX_MINUTES * 60))
+        th.join(timeout=max(60, (0.97 - used()) * C.MAX_MINUTES * 60))
         save_progress()
     for h, (n, sec, by) in sorted(STATS.items()):
         print(f"[stats] {h}: {n} 次，平均 {sec / n:.1f}s，共 {by / 1e6:.1f}MB")
