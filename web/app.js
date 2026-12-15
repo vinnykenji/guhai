@@ -434,6 +434,8 @@ G.adjWarn = a => {
   if (!a) return '';
   const msg = [];
   if (a.gaps && a.gaps.length) msg.push(`${a.gaps.map(g => `${G.date(g[0])}（${g[1] > 0 ? '+' : ''}${g[1]}%）`).join('、')} 有無法從官方資料確認的價格跳動（可能是減資、變更面額等），含息報酬在這之前的區間可能失真`);
+  const rg = G.meta.range;
+  if (!rg.ex_from || rg.ex_from > rg.from) msg.push(`官方除權息表目前只涵蓋 ${rg.ex_from ? G.date(rg.ex_from) + ' 起' : '部分區間'}，更早的配息可能尚未還原`);
   if (G.meta.range.holes) msg.push(`歷史回補中，尚有 ${G.meta.range.holes} 處缺日，跨缺日的事件未能還原`);
   return msg.length ? `<div class="note warn">含息還原可能不完整：${msg.join('；')}。本站不會用未還原價格冒充含息報酬，受影響的期間請保守看待。</div>` : '';
 };
