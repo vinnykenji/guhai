@@ -62,7 +62,7 @@ input.codein:focus,input.txt:focus{border-color:var(--acc);outline:none;box-shad
 .badge.new{background:var(--up);color:#fff}.badge.warn{background:var(--warn-soft);color:var(--warn)}
 #top-cur{display:flex;align-items:center;gap:10px;margin-left:auto;min-width:0;white-space:nowrap}
 #top-cur .nm{font-weight:700;overflow:hidden;text-overflow:ellipsis}
-.btn{height:38px;padding:0 14px;border-radius:6px;border:1px solid var(--line);background:#fff;font-weight:600;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:38px;padding:0 14px;border-radius:6px;border:1px solid var(--line);background:#fff;font-weight:600;white-space:nowrap}
 .btn:hover{border-color:var(--acc);color:var(--acc)}
 .btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
 .btn.primary:hover{background:#1F46B8;color:#fff}
@@ -149,7 +149,7 @@ canvas{display:block;width:100%;touch-action:pan-y}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .tile{position:relative;background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:11px 12px 10px;cursor:pointer;min-width:0;display:block;color:inherit}
 .tile:hover{border-color:var(--acc);text-decoration:none;box-shadow:0 2px 10px rgba(43,89,217,.12)}
-.tile .hd{display:flex;align-items:center;gap:6px;padding-right:26px}
+.tile .hd{display:flex;align-items:center;flex-wrap:wrap;gap:3px 6px;padding-right:26px}
 .tile .code{font-weight:800;font-size:15px}
 .tile .nm{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:1px 0 6px}
 .tile .row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}

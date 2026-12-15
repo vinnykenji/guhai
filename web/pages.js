@@ -463,8 +463,8 @@ P.news = async (el, code) => {
   const q = encodeURIComponent(r.name + ' ' + r.code);
   el.innerHTML = G.head(r, '相關新聞') + `<div class="grid g3"><section class="card span2"><h2>重大訊息（公開資訊觀測站）</h2>
     ${s.news.length ? s.news.map(x => `<details style="border-bottom:1px solid var(--soft);padding:8px 0"><summary style="cursor:pointer"><span class="mut num">${date(x[0])} ${x[1]}</span>　${esc(x[2])}</summary><div class="small mut" style="margin-top:6px;white-space:pre-wrap">${esc(x[3])}${x[3].length >= 400 ? '…' : ''}</div></details>`).join('') : `<div class="empty"><b>近期沒有重大訊息</b>${r.etf ? 'ETF 的公告請看發行投信官網。' : '本站自建置日起每日累積官方重大訊息。'}</div>`}</section>
-    ${card('到外部網站看更多', `<div class="stack"><a class="btn" style="display:flex;align-items:center" target="_blank" rel="noopener" href="https://mops.twse.com.tw/mops/#/web/t05st01">公開資訊觀測站：歷史重大訊息</a>
-      <a class="btn" style="display:flex;align-items:center" target="_blank" rel="noopener" href="https://news.google.com/search?q=${q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant">Google 新聞搜尋「${esc(r.name)}」</a></div>
+    ${card('到外部網站看更多', `<div class="stack"><a class="btn" style="display:flex" target="_blank" rel="noopener" href="https://mops.twse.com.tw/mops/#/web/t05st01">公開資訊觀測站：歷史重大訊息</a>
+      <a class="btn" style="display:flex" target="_blank" rel="noopener" href="https://news.google.com/search?q=${q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant">Google 新聞搜尋「${esc(r.name)}」</a></div>
       <div class="small mut" style="margin-top:10px">本站只收錄官方重大訊息的主旨與摘要，不轉載媒體報導內容；媒體新聞請點連結到原站閱讀。</div>`)}</div>
     ${G.src('來源：證交所／櫃買 OpenAPI「上市（櫃）公司每日重大訊息」。官方只提供當日資料，本站每日累積，建置日以前的訊息不在此列。')}`;
 };
