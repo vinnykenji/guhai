@@ -234,7 +234,7 @@ G.dcaSim = (L, o) => {
   for (let i = b0; i < n; i++) { peakU = Math.max(peakU, c[i]); mddU = Math.min(mddU, (c[i] / peakU - 1) * 100); }
   const fin = val[val.length - 1];
   flows.push([buys.length - 1 + Math.max(0, (n - 1 - buys[buys.length - 1]) / 21), fin]);
-  const mr = irr(flows), ann = mr == null ? null : (Math.pow(1 + mr, 12) - 1) * 100;
+  const mr = buys.length >= 12 ? irr(flows) : null, ann = mr == null ? null : (Math.pow(1 + mr, 12) - 1) * 100;   // 不足 12 次扣款不年化，避免把短期漲跌放大
   // 一次投入對照：把同樣的總金額在第一個扣款日全部買進（同樣的配息設定）
   lumpShares = invested * feeK / p[b0]; let lumpCash = 0;
   if (!o.drip) for (let i = b0 + 1; i < n; i++) if (cashEv.has(i)) lumpCash += lumpShares * p[i - 1] * (1 - cashEv.get(i));
@@ -242,7 +242,7 @@ G.dcaSim = (L, o) => {
   const ylist = Object.keys(years).sort().map(y => { const Y = years[y], prev = Y.firstI > 0 ? c[Math.max(b0, Y.firstI - 1)] : c[Y.firstI]; return { y, put: Y.put, inv: Y.endInv, val: Y.endVal, paper: (Y.endVal / Y.endInv - 1) * 100, under: (c[Y.lastI] / prev - 1) * 100, partial: y === d[b0].slice(0, 4) || y === d[n - 1].slice(0, 4) }; });
   const worstY = ylist.slice().sort((a, b) => a.under - b.under)[0];
   return { actual: d[b0], shortened, wantStart: o.start, dates, val, inv, invested, fin, ret: (fin / invested - 1) * 100, ann, mdd: mddU, worstPaper, worstPaperD, n: buys.length, years: ylist, worstY,
-    lump, lumpRet: (lump / invested - 1) * 100, lumpAnn: yrsSpan > 0.2 ? (Math.pow(lump / invested, 1 / yrsSpan) - 1) * 100 : null, firstData: d[0] };
+    lump, lumpRet: (lump / invested - 1) * 100, lumpAnn: yrsSpan >= 0.95 ? (Math.pow(lump / invested, 1 / yrsSpan) - 1) * 100 : null, firstData: d[0] };
 };
 P.dca = async el => {
   const st = Object.assign({ codes: ['0050'], amt: 10000, yrs: 5, custom: '', day: 6, drip: true, fee: 0.1425 }, G.ls.get('dca', {}));
@@ -286,11 +286,11 @@ P.dca = async el => {
     ${gapped.length ? `<div class="note warn" style="margin-top:12px">${gapped.map(c => `<b>${c} ${esc(G.nameOf(c))}</b>`).join('、')} 的歷史價格有無法從官方資料確認的跳動（可能是減資或變更面額），含息還原在那之前可能失真，這檔的試算請保守看待，細節見該檔頁面。</div>` : ''}${G.adjWarn({}) ? `<div style="margin-top:12px">${G.adjWarn({})}</div>` : ''}
     ${ok.length ? `<section class="card" style="margin-top:14px"><h2>試算結果</h2><div class="tblwrap"><table class="t cmp"><tr><th></th>${st.codes.map((c, i) => `<th><span style="color:${COLORS[i]}">■</span> <b class="num">${c}</b><br>${esc(G.nameOf(c))}</th>`).join('')}</tr>
       ${row('實際起算日', r => `<span class="num">${date(r.actual)}</span>${r.shortened ? ' <span class="badge warn">已縮短</span>' : ''}`)}${row('扣款次數', r => `<span class="num">${r.n} 次</span>`)}
-      ${row('累計投入', r => `<span class="num">${int(r.invested)} 元</span>`)}${row('期末市值', r => `<b class="num">${int(r.fin)} 元</b>`)}${row('總報酬', r => pct(r.ret, 1))}${row('年化報酬（IRR）', r => r.ann == null ? '—' : pct(r.ann, 1))}
+      ${row('累計投入', r => `<span class="num">${int(r.invested)} 元</span>`)}${row('期末市值', r => `<b class="num">${int(r.fin)} 元</b>`)}${row('總報酬', r => pct(r.ret, 1))}${row('年化報酬（IRR）', r => r.ann == null ? '<span class="faint">不足 1 年，不年化</span>' : pct(r.ann, 1))}
       ${row('最大回撤（標的）', r => `<span class="num dn">${fmt(r.mdd, 1)}%</span>`)}${row('最差帳面報酬', r => `<span class="num ${G.cls(r.worstPaper)}">${fmt(r.worstPaper, 1)}%</span>${r.worstPaperD ? ` <span class="small mut">${date(r.worstPaperD)}</span>` : ''}`)}${row('最差一年（標的）', r => r.worstY ? `<span class="num ${G.cls(r.worstY.under)}">${fmt(r.worstY.under, 1)}%</span> <span class="small mut">${r.worstY.y}${r.worstY.partial ? '（非完整年度）' : ''}</span>` : '—')}
       <tr class="sec"><td colspan="${st.codes.length + 1}">對照：同一筆總金額在起算日一次投入</td></tr>
-      ${row('一次投入期末市值', r => `<span class="num">${int(r.lump)} 元</span>`)}${row('一次投入總報酬', r => pct(r.lumpRet, 1))}${row('一次投入年化', r => r.lumpAnn == null ? '—' : pct(r.lumpAnn, 1))}</table></div>
-      <div class="small mut" style="margin-top:8px">年化報酬（IRR）＝把每月扣款當成現金流出、期末市值當成流入，解出讓淨現值為零的月報酬率，再換算成年（(1＋月率)^12−1）。定期定額的錢是分批進場的，所以不能用「總報酬 ÷ 年數」。最大回撤＝標的含息還原價格在期間內從高點到低點的最大跌幅；最差帳面報酬＝過程中「市值 ÷ 累計投入 − 1」的最低點，也就是你當時會在帳上看到的最大虧損。</div></section>` : ''}
+      ${row('一次投入期末市值', r => `<span class="num">${int(r.lump)} 元</span>`)}${row('一次投入總報酬', r => pct(r.lumpRet, 1))}${row('一次投入年化', r => r.lumpAnn == null ? '<span class="faint">不足 1 年，不年化</span>' : pct(r.lumpAnn, 1))}</table></div>
+      <div class="small mut" style="margin-top:8px">年化報酬（IRR）＝把每月扣款當成現金流出、期末市值當成流入，解出讓淨現值為零的月報酬率，再換算成年（(1＋月率)^12−1）。定期定額的錢是分批進場的，所以不能用「總報酬 ÷ 年數」；實際期間不足 1 年時不年化，避免把短期漲跌放大。最大回撤＝標的含息還原價格在期間內從高點到低點的最大跌幅；最差帳面報酬＝過程中「市值 ÷ 累計投入 − 1」的最低點，也就是你當時會在帳上看到的最大虧損。</div></section>` : ''}
     ${chart}
     ${ok.map(i => card(`<span style="color:${COLORS[i]}">■</span> ${st.codes[i]} ${esc(G.nameOf(st.codes[i]))} 逐年表`, `<div class="tblwrap"><table class="t"><tr><th>年度</th><th class="n">當年投入</th><th class="n">年底累計投入</th><th class="n">年底市值</th><th class="n">帳面報酬率</th><th class="n">標的當年含息報酬</th></tr>${R[i].years.map(y => `<tr><td class="num">${y.y}${y.partial ? ' <span class="small mut">（非完整年度）</span>' : ''}</td><td class="n">${int(y.put)}</td><td class="n">${int(y.inv)}</td><td class="n">${int(y.val)}</td><td class="n">${pct(y.paper, 1)}</td><td class="n">${pct(y.under, 1)}</td></tr>`).join('')}</table></div>`)).map(x => `<div style="margin-top:14px">${x}</div>`).join('')}
     <div class="note warn" style="margin-top:14px"><b>過去績效不代表未來。</b>這是把固定規則套在歷史價格上的回顧計算，不是預測，也不是建議。假設與限制：每月在「日期 ≥ 扣款日」的第一個交易日用收盤價買進，可買零股（不足一股也算）；選 N 年＝最近 N×12 次扣款；${st.drip ? '配息在除息日以參考價全數再投入（含息還原口徑）' : '配息不再投入，以現金保留、不計利息；官方除權息表中純「息」與無法分辨的小幅除權息事件都視為現金配息，配股仍留在股數裡'}；手續費依你填的 ${fmt(st.fee, 4)}% 於買進時扣除，<b>未計</b>賣出手續費、證交稅、股利所得稅與二代健保補充保費。${G.TR()}本站行情最早到 ${date(firstAll)}。</div>`;
