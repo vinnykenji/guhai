@@ -3,6 +3,7 @@ import datetime as dt
 import gzip
 import json
 import os
+import random
 import re
 import time
 from pathlib import Path
@@ -18,7 +19,7 @@ UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
 
 # 每個主機兩次請求之間的最小間隔（秒）——官方站台有流量限制，寧慢勿快
 GAP = {
-    "www.twse.com.tw": 3.2,
+    "www.twse.com.tw": 6.0,     # 證交所對連續請求很敏感：約 140 次／8 分鐘後開始一律回 404（實測），所以放慢到 6 秒
     "openapi.twse.com.tw": 1.2,
     "mis.twse.com.tw": 2.0,
     "www.tpex.org.tw": 1.6,
@@ -43,6 +44,9 @@ _fails = {}          # 主機連續失敗次數
 HOST_DOWN = set()    # 本次執行內視為無法連線的主機（快速失敗，不再逐一重試）
 
 
+_ban = {}            # 主機 -> 連續 404/403 次數（疑似被限流）
+
+
 def http(url, method="GET", data=None, tries=3, timeout=60, headers=None):
     host = urlparse(url).netloc
     if host in HOST_DOWN:
@@ -52,7 +56,7 @@ def http(url, method="GET", data=None, tries=3, timeout=60, headers=None):
         timeout = max(timeout, 120)   # 櫃買偶爾一個回應要 1 分鐘以上
     err = None
     for i in range(tries):
-        wait = _last.get(host, 0) + gap - time.time()
+        wait = _last.get(host, 0) + gap * random.uniform(0.9, 1.3) - time.time()
         if wait > 0:
             time.sleep(wait)
         try:
@@ -65,10 +69,21 @@ def http(url, method="GET", data=None, tries=3, timeout=60, headers=None):
                 print(f"  [slow] {dt_req:.0f}s {len(r.content) // 1024}KB {url[:110]}", flush=True)
             if r.status_code == 200 and r.content:
                 _fails[host] = 0
+                _ban[host] = 0
                 return r
             err = f"HTTP {r.status_code}"
             if r.status_code in (403, 404):
-                break
+                # 單一網址 404 可能只是該筆不存在；連續多個不同網址都 404/403 才視為被限流
+                _ban[host] = _ban.get(host, 0) + 1
+                if _ban[host] == 3:
+                    print(f"[cooldown] {host} 連續 3 次 {err}，疑似限流，暫停 150 秒", flush=True)
+                    time.sleep(150)
+                elif _ban[host] >= 6:
+                    HOST_DOWN.add(host)
+                    print(f"[host down] {host}：冷卻後仍連續 {err}，本輪停止存取", flush=True)
+                raise RuntimeError(f"{url} -> {err}")
+        except RuntimeError:
+            raise
         except Exception as e:  # noqa: BLE001
             _last[host] = time.time()
             err = f"{type(e).__name__}: {str(e)[:120]}"

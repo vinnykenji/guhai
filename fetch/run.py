@@ -24,6 +24,7 @@ BACKFILL_DAYS = int(os.environ.get("BACKFILL_DAYS", "760"))
 MARGIN_DAYS = int(os.environ.get("MARGIN_DAYS", "90"))
 HOLD_MONTHS = int(os.environ.get("HOLD_MONTHS", "13"))
 SPEC_LIMIT = int(os.environ.get("SPEC_LIMIT", "420"))
+SPEC_PER_RUN = int(os.environ.get("SPEC_PER_RUN", "45"))
 LIGHT = os.environ.get("LIGHT") == "1"
 
 TODAY = today()
@@ -173,10 +174,15 @@ def step_etf_meta():
     stale = sorted((c for c, e in meta.items() if "spec" in e and (TODAY - parse_ymd(e.get("spec_at", "20000101"))).days > 45),
                    key=lambda c: meta[c].get("spec_at", ""))
     n_ok = n_fail = 0
+    per_mkt = {"L": 0, "O": 0}
     for c in (todo + stale[:15])[:SPEC_LIMIT]:
-        if used() > 0.45:
+        if used() > 0.4:
             break
         e = meta[c]
+        # 每輪每個市場最多 SPEC_PER_RUN 檔，把證交所的請求額度留給行情回補
+        if per_mkt[e["m"]] >= SPEC_PER_RUN:
+            continue
+        per_mkt[e["m"]] += 1
         try:
             spec = S.twse_etf_spec(c) if e["m"] == "L" else S.tpex_etf_spec(c, e.get("tptype"))
             if spec:
