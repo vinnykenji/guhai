@@ -17,7 +17,7 @@ from common import ROOT, STORE, TZ, day_list, load, load_day, parse_ymd, r2  # n
 
 DIST = Path(os.environ.get("GUHAI_DIST", ROOT / "dist"))
 MAX_DAYS = int(os.environ.get("SERIES_DAYS", "560"))
-VERSION = "1.1"
+VERSION = "1.3"
 
 IND = {"01": "水泥工業", "02": "食品工業", "03": "塑膠工業", "04": "紡織纖維", "05": "電機機械", "06": "電器電纜",
        "08": "玻璃陶瓷", "09": "造紙工業", "10": "鋼鐵工業", "11": "橡膠工業", "12": "汽車工業", "14": "建材營造",
@@ -109,6 +109,9 @@ def vola(c, n=20):
 
 
 # ------------------------------------------------------------ 讀取每日資料 -> 序列
+MKT = {}   # date -> 大盤區塊（上市摘要 mk、上櫃家數 oh、法人金額 tb/ob、融資金額 mt/ot）
+
+
 def load_series():
     """S＝近 MAX_DAYS 日的完整序列（K 線、法人、融資）；L＝全部回補日的 [日期, 收盤, 漲跌]（算長期含息報酬）。"""
     all_days = day_list()
@@ -118,6 +121,7 @@ def load_series():
     market, names, oshares, pe, navs = {}, {}, {}, {}, defaultdict(list)
     latest = None
     loaded = []
+    MKT.clear()
     have = {"inst": None, "margin": None, "nav": None}
     for d in all_days:
         day = load_day(d)
@@ -125,6 +129,9 @@ def load_series():
             continue
         latest = d
         loaded.append(d)
+        mk = {k: day[k] for k in ("mk", "oh", "tb", "ob", "mt", "ot") if day.get(k) is not None}
+        if mk:
+            MKT[d] = mk
         for mk, qk, ik, mgk in (("L", "tq", "ti", "tm"), ("O", "oq", "oi", "om")):
             q, inst, mg = day.get(qk) or {}, day.get(ik), day.get(mgk)
             if inst and not have["inst"]:
@@ -221,6 +228,191 @@ def nav_rows(nv, days):
     return [[x[0], x[2], x[3], x[4], official.get(x[0])] for x in nv]
 
 
+# 溫度計的指標、權重與線性對應區間（低於 lo ＝ 0 分、高於 hi ＝ 100 分），網站上原樣公開
+RISK_PARTS = [
+    ("ma240", "加權指數距年線（240 日均線）", 15, -20, 20, "%", "pv"),
+    ("ma60", "加權指數距季線（60 日均線）", 10, -12, 12, "%", "pv"),
+    ("hi", "加權指數距資料區間最高點", 15, -30, 0, "%", "pv"),
+    ("r20", "加權指數近 1 月漲跌", 10, -12, 12, "%", "pv"),
+    ("r60", "加權指數近 3 月漲跌", 5, -20, 20, "%", "pv"),
+    ("volr", "成交金額對 20 日均量比", 5, 0.6, 1.6, "倍", "pv"),
+    ("breadth", "站上季線的股票比例", 15, 10, 90, "%", ""),
+    ("adv5", "近 5 日上漲家數占比", 5, 25, 75, "%", ""),
+    ("inst20", "三大法人近 20 日買賣超 ÷ 日均成交金額", 10, -1.5, 1.5, "倍", ""),
+    ("mg20", "融資餘額近 20 日變化", 10, -8, 8, "%", ""),
+]
+ZONES = [(20, "冰冷"), (40, "偏冷"), (60, "中性"), (80, "偏熱"), (101, "過熱")]
+ZONE_TEXT = {
+    "冰冷": "市場跌深、恐慌偏高，不代表已經落底。",
+    "偏冷": "氣氛偏保守、弱勢股居多，可能續弱，也不代表已經便宜。",
+    "中性": "多空訊號互見，沒有明顯過熱或恐慌。",
+    "偏熱": "漲多、追價意願偏高，回檔時波動可能放大。",
+    "過熱": "多數指標在高檔、情緒樂觀，不代表馬上會跌，但追高的風險較高。",
+}
+
+
+def _lin(x, lo, hi):
+    return None if x is None else max(0.0, min(100.0, (x - lo) / (hi - lo) * 100))
+
+
+def _score(vals, only=None):
+    num_, den = 0.0, 0.0
+    for k, _, w, lo, hi, _, grp in RISK_PARTS:
+        if only and grp != only:
+            continue
+        sc = _lin(vals.get(k), lo, hi)
+        if sc is not None:
+            num_ += sc * w
+            den += w
+    return (num_ / den, den) if den else (None, 0)
+
+
+def zone_of(score):
+    return next(z for lim, z in ZONES if score < lim)
+
+
+def build_risk(latest, universe, etf_set, L, ADJ):
+    ix = load("index.json", {}) or {}
+    T, O = ix.get("T", {}), ix.get("O", {})
+    out = {"date": latest, "parts_def": [[k, n, w, lo, hi, u, g] for k, n, w, lo, hi, u, g in RISK_PARTS],
+           "zones": [[lim if lim <= 100 else 100, z, ZONE_TEXT[z]] for lim, z in ZONES]}
+    if not T:
+        out["missing"] = "尚未取得加權指數資料"
+        return out
+
+    def series(M):
+        ds = sorted(d for d in M if d <= latest)
+        return ds, [M[d][0] for d in ds], [M[d][2] for d in ds]
+
+    def stats(M, i=None):
+        ds, c, val = series(M)
+        if not ds:
+            return None
+        i = len(ds) - 1 if i is None else i
+        cl = c[i]
+
+        def ma(n):
+            return sum(c[i - n + 1:i + 1]) / n if i >= n - 1 else None
+
+        def dist(n):
+            m = ma(n)
+            return (cl / m - 1) * 100 if m else None
+
+        def rr(n):
+            return (cl / c[i - n] - 1) * 100 if i >= n and c[i - n] else None
+        hi_i = max(range(i + 1), key=lambda j: c[j])
+        v20 = [v for v in val[max(0, i - 20):i] if v]
+        return {"date": ds[i], "close": cl, "chg": M[ds[i]][1], "chgp": (M[ds[i]][1] / (cl - M[ds[i]][1]) * 100) if M[ds[i]][1] is not None and cl != M[ds[i]][1] else None,
+                "hi": c[hi_i], "hi_date": ds[hi_i], "from": ds[0], "n": i + 1, "hi_pct": (cl / c[hi_i] - 1) * 100,
+                "ma20": dist(20), "ma60": dist(60), "ma120": dist(120), "ma240": dist(240),
+                "r5": rr(5), "r20": rr(20), "r60": rr(60), "r120": rr(120),
+                "val": val[i], "val20": sum(v20) / len(v20) if len(v20) >= 10 else None,
+                "volr": val[i] / (sum(v20) / len(v20)) if (val[i] and len(v20) >= 10) else None}
+
+    # 站上季線比例（個股，含息還原價）：逐日回算近 270 個交易日
+    cnt, above = defaultdict(int), defaultdict(int)
+    for code in universe:
+        if code in etf_set:
+            continue
+        lc, ldts = ADJ[code]["lc"], L[code]["d"]
+        n = len(lc)
+        if n < 60:
+            continue
+        ps = [0.0]
+        for v in lc:
+            ps.append(ps[-1] + v)
+        for i in range(max(59, n - 270), n):
+            cnt[ldts[i]] += 1
+            if lc[i] >= (ps[i + 1] - ps[i - 59]) / 60:
+                above[ldts[i]] += 1
+    breadth = {d: above[d] / cnt[d] * 100 for d in cnt if cnt[d] >= 300}
+
+    tds, tc, tval = series(T)
+    mdays = sorted(d for d in MKT if d <= latest)
+
+    def market_vals(d):
+        """某一日的『非價量』指標：上漲家數占比、法人、融資。資料不足回 None。"""
+        v = {}
+        j = mdays.index(d) if d in mdays else -1
+        win5 = [x for x in mdays[max(0, j - 4):j + 1]] if j >= 0 else []
+        adv = []
+        for x in win5:
+            up = (MKT[x].get("mk", {}).get("up") or 0) + (MKT[x].get("oh", {}).get("up") or 0)
+            dn = (MKT[x].get("mk", {}).get("dn") or 0) + (MKT[x].get("oh", {}).get("dn") or 0)
+            if up + dn > 300:
+                adv.append(up / (up + dn) * 100)
+        v["adv5"] = sum(adv) / len(adv) if len(adv) >= 3 else None
+        win20 = mdays[max(0, j - 19):j + 1] if j >= 0 else []
+        ins = [(MKT[x].get("tb", {}).get("tot"), MKT[x].get("ob", {}).get("tot")) for x in win20]
+        ins = [a + (b or 0) for a, b in ins if a is not None]
+        tv = [(T.get(x, [0, 0, 0])[2] or 0) + (O.get(x, [0, 0, 0])[2] or 0) for x in win20]
+        tv = [x for x in tv if x]
+        v["inst20"] = sum(ins) / (sum(tv) / len(tv)) if (len(ins) >= 18 and tv) else None
+        v["_inst_n"] = len(ins)
+        mg = [(x, (MKT[x].get("mt") or 0) + (MKT[x].get("ot") or 0)) for x in mdays[max(0, j - 20):j + 1] if MKT[x].get("mt")]
+        v["mg20"] = (mg[-1][1] / mg[0][1] - 1) * 100 if (len(mg) >= 19 and mg[0][1]) else None
+        return v
+
+    hist = []
+    start = max(0, len(tds) - 250)
+    for i in range(start, len(tds)):
+        st = stats(T, i)
+        vals = {k: st[k] for k in ("ma240", "ma60", "r20", "r60", "volr")}
+        vals["hi"] = st["hi_pct"]
+        pv, _ = _score(vals, "pv")
+        vals["breadth"] = breadth.get(tds[i])
+        vals.update(market_vals(tds[i]))
+        full, den = _score(vals)
+        hist.append([tds[i], None if pv is None else round(pv, 1), round(full, 1) if (full is not None and den >= 85) else None])
+    st = stats(T)
+    vals = {k: st[k] for k in ("ma240", "ma60", "r20", "r60", "volr")}
+    vals["hi"] = st["hi_pct"]
+    vals["breadth"] = breadth.get(st["date"])
+    mv = market_vals(st["date"])
+    vals.update(mv)
+    score, den = _score(vals)
+    parts = []
+    for k, name, w, lo, hi, unit, grp in RISK_PARTS:
+        sc = _lin(vals.get(k), lo, hi)
+        parts.append({"k": k, "name": name, "w": w, "lo": lo, "hi": hi, "unit": unit, "val": r2(vals.get(k), 2),
+                      "score": None if sc is None else round(sc, 1)})
+    j = mdays.index(st["date"]) if st["date"] in mdays else -1
+
+    def inst_sum(n):
+        win = mdays[max(0, j - n + 1):j + 1] if j >= 0 else []
+        acc = {"f": 0.0, "t": 0.0, "d": 0.0, "tot": 0.0, "n": 0}
+        for x in win:
+            a, b = MKT[x].get("tb"), MKT[x].get("ob") or {}
+            if not a:
+                continue
+            acc["n"] += 1
+            for kk in ("f", "t", "d", "tot"):
+                acc[kk] += (a.get(kk) or 0) + (b.get(kk) or 0)
+        return {kk: (round(v / 1e8, 1) if kk != "n" else v) for kk, v in acc.items()}
+
+    mgs = [(x, (MKT[x].get("mt") or 0) + (MKT[x].get("ot") or 0), MKT[x].get("ot") is not None) for x in mdays[:j + 1] if MKT[x].get("mt")] if j >= 0 else []
+
+    def mg_chg(n):
+        return (mgs[-1][1] / mgs[-1 - n][1] - 1) * 100 if len(mgs) > n and mgs[-1 - n][1] else None
+    today = MKT.get(st["date"], {})
+    fut = load("fut.json", {}) or {}
+    fds = sorted(fut)
+    out.update({
+        "score": None if score is None else round(score, 1), "zone": zone_of(score) if score is not None else None,
+        "text": ZONE_TEXT[zone_of(score)] if score is not None else None, "weight_used": den,
+        "parts": parts, "T": {k: (r2(v, 2) if isinstance(v, float) else v) for k, v in st.items()},
+        "O": {k: (r2(v, 2) if isinstance(v, float) else v) for k, v in (stats(O) or {}).items()} or None,
+        "adv": {"T": today.get("mk"), "O": today.get("oh")},
+        "breadth": {"pct": r2(breadth.get(st["date"]), 1), "above": above.get(st["date"]), "n": cnt.get(st["date"])},
+        "inst": {"d5": inst_sum(5), "d20": inst_sum(20)},
+        "margin": {"amt": round(mgs[-1][1] / 1e8, 1) if mgs else None, "date": mgs[-1][0] if mgs else None,
+                   "c5": r2(mg_chg(5), 2), "c20": r2(mg_chg(20), 2), "n": len(mgs), "maint": None},
+        "fut": {"date": fds[-1], "net": fut[fds[-1]], "prev": fut[fds[-2]] if len(fds) > 1 else None} if fds else None,
+        "hist": hist, "hist_full_from": next((h[0] for h in hist if h[2] is not None), None),
+    })
+    return out
+
+
 SPLIT_WORDS = ("分割", "減資", "面額")
 
 
@@ -260,6 +452,20 @@ def adjust(lg, exrows, prev_ok):
         scum *= sfac[i]
         cumf[i - 1], splitf[i - 1] = cum, scum
     return events, cumf, splitf, gaps
+
+
+def stock_divm(exrows, cut, latest):
+    """個股近 12 個月的現金股利（依除息月份）：只取官方表中純「息」的列；「權息」合併者無法拆出現金部分，另計數。"""
+    out, mixed = {}, 0
+    for d, r in (exrows or {}).items():
+        if not (cut < d <= latest):
+            continue
+        if r[3] == "息" and r[2]:
+            mth = str(int(d[4:6]))
+            out[mth] = round(out.get(mth, 0) + r[2], 4)
+        elif r[3] and "息" in r[3]:
+            mixed += 1
+    return {"m": out, "mixed": mixed}
 
 
 def max_dd(c):
@@ -653,7 +859,26 @@ def main():
             "top": [c for c in sorted(codes, key=lambda c: -(M[c]["cap"] or 0))[:12]],
         })
 
+    # ---------------- 長序列檔（定期定額、ETF 比較用）：共用日曆 days.json ＋ 各檔 l/<code>.json ----------------
+    didx = {d: i for i, d in enumerate(days)}
+    wj("days.json", days)
+    for code in universe:
+        lg, lc = L[code], ADJ[code]["lc"]
+        i0 = didx[lg["d"][0]]
+        arr = [None] * (len(days) - i0)
+        for d_, v in zip(lg["d"], lc):
+            arr[didx[d_] - i0] = round(v, 4 if v < 100 else 3)
+        # 第三欄＝是否視為現金配息（定期定額「配息不再投入」時轉成現金）：官方純「息」＝是；官方含「權」＝否（配股）；
+        # 由漲跌基準推算的小幅事件無法分辨，視為現金配息
+        ev = [[didx[e[0]], e[1], 0 if (any(w in e[2] for w in SPLIT_WORDS) or ("權" in e[2] and "推算" not in e[2])) else 1]
+              for e in events_all[code] if e[0] in didx]
+        wj(f"l/{code}.json", {"i0": i0, "c": arr, "ev": ev})
+
+    # ---------------- 大盤風險溫度計 ----------------
+    wj("risk.json", build_risk(latest, universe, etf_set, L, ADJ))
+
     # ---------------- 個別證券檔 ----------------
+    cut365 = (ld - dt.timedelta(days=365)).strftime("%Y%m%d")
     for code in universe:
         s, m = S[code], M[code]
         info = company.get(code, {})
@@ -662,6 +887,7 @@ def main():
             "d": s["d"], "o": s["o"], "h": s["h"], "l": s["l"], "c": s["c"], "v": s["v"],
             "f": s["f"], "t": s["t"], "dl": s["dl"], "mg": s["mg"], "ms": s["ms"],
             "raw": [m["c"], m["chg"]], "events": [e for e in events_all[code] if e[0] >= s["d"][0]],
+            "divm": stock_divm(exright.get(code), cut365, latest) if not m["etf"] else None,
             "adj": {"n": len(L[code]["d"]), "from": L[code]["d"][0], "gaps": ADJ[code]["gaps"], "events": len(events_all[code]),
                     "r": {k: m[k] for k in ("r5", "r20", "r60", "r120", "r250", "r750", "r1250")}},
             "info": {k: info.get(k) for k in ("full", "chair", "listed", "est", "site", "cap", "shares")} if info else None,
@@ -806,7 +1032,6 @@ def main():
             "c": m["c"], "chg": m["chg"], "chgp": m["chgp"], "vol": m["vol"], "nav": nav, "prem": prem,
             "navs": nav_rows(nv[-250:], days),
             "r": {k: m[k] for k in ("r5", "r20", "r60", "r120", "r250", "r750", "r1250")}, "vola": m["vola"],
-            "tr": {"d": L[code]["d"], "c": [round(v, 4) for v in ADJ[code]["lc"]]},
             "adj": {"n": len(L[code]["d"]), "from": L[code]["d"][0], "gaps": ADJ[code]["gaps"],
                     "events": [e for e in events_all[code]][-40:]},
             "mdd250": r2(max_dd(ADJ[code]["lc"][-250:]), 1), "mddall": r2(max_dd(ADJ[code]["lc"]), 1),

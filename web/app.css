@@ -190,10 +190,11 @@ canvas{display:block;width:100%;touch-action:pan-y}
   .span2,.span3{grid-column:auto}
   h1{font-size:19px}
   .quote .px{font-size:26px}
-  #mnav{display:grid;grid-template-columns:repeat(6,1fr);position:fixed;left:0;right:0;bottom:0;z-index:25;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-  #mnav a{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 2px 6px;font-size:11.5px;color:var(--mut);font-weight:600}
+  #mnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:25;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+  #mnav::-webkit-scrollbar{display:none}
+  #mnav a{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 2px 6px;font-size:11.5px;color:var(--mut);font-weight:600}
   #mnav a:hover{text-decoration:none}
-  #mnav a .ic{font-size:18px;line-height:1.1}
+  #mnav a .ic{font-size:18px;line-height:1.1;height:20px;display:flex;align-items:center}
   #mnav a.on{color:var(--acc)}
   #mnav a.etf-entry{color:var(--navy)}
   #mnav a.etf-entry.on{color:var(--acc)}
@@ -226,3 +227,28 @@ table.t.cmp th{white-space:normal;vertical-align:bottom}
 .ovl{text-align:center}
 .ovl b{font-size:15px}
 @media (max-width:860px){#mnav a{font-size:11px;padding:7px 0 6px}}
+
+/* v1.2–1.3：大盤風險、投資組合、定期定額 */
+.temp-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-left:6px solid var(--z,#8B97AB);border-radius:var(--r);padding:10px 14px;margin-bottom:12px;color:var(--ink)}
+.temp-banner:hover{text-decoration:none;border-color:var(--acc)}
+.temp-banner .sc{font-size:24px;font-weight:800;line-height:1}
+.temp-banner .zn{font-weight:700;color:#fff;background:var(--z,#8B97AB);border-radius:4px;padding:1px 8px}
+.temp-banner .tx{flex:1;min-width:180px;font-size:14px}
+.thermo{position:relative;height:30px;border-radius:15px;display:flex;overflow:hidden;margin:26px 0 6px}
+.thermo span{flex:1;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;color:#fff}
+.thermo-wrap{position:relative}
+.thermo-pin{position:absolute;top:-22px;transform:translateX(-50%);font-weight:800;font-size:13px;white-space:nowrap}
+.thermo-pin::after{content:"";position:absolute;left:50%;top:18px;width:3px;height:38px;background:var(--ink);transform:translateX(-50%);border-radius:2px}
+.thermo-scale{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mut)}
+.rcard .big{font-size:22px;font-weight:800;line-height:1.2}
+.rcard .plain{font-size:13.5px;margin-top:8px;line-height:1.65}
+.rcard .srcl{font-size:12px;color:var(--faint);margin-top:8px}
+.rcard .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px}
+.pit{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.pit div{background:var(--soft);border-radius:8px;padding:12px}
+.pit b{display:block;margin-bottom:4px}
+.hbar{display:grid;grid-template-columns:minmax(90px,170px) 1fr 62px;gap:8px;align-items:center;font-size:13.5px;padding:3px 0}
+.hbar .tr{height:12px;background:var(--soft);border-radius:6px;overflow:hidden;display:flex}
+.hbar .tr i{display:block;height:100%}
+.hbar .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+input.cell-in{width:86px;height:30px;border:1px solid var(--line);border-radius:5px;padding:0 6px;text-align:right;font:inherit;font-variant-numeric:tabular-nums;background:#fff}

@@ -1,4 +1,4 @@
-/* 股海萬事通 v1.1 — ETF 介紹：分類方格牆、分類頁、詳情、ETF 比較、配息行事曆 */
+/* 股海萬事通 v1.3 — ETF 介紹：分類方格牆、分類頁、詳情、ETF 比較、配息行事曆 */
 (() => {
 const { esc, fmt, int, px, pct, sg, sgi, date, sum } = G;
 const SEP = '~', AND = '|';
@@ -154,6 +154,8 @@ const compare = async (box, arg) => {
   });
   if (list.length < 2) { box.innerHTML = head + `<div class="empty"><b>${list.length ? '再加一檔就能比較' : '先加入 2–5 檔 ETF'}</b>在上方輸入代號或名稱，或到任一檔 ETF 詳情按「加入比較」。</div>`; wire(); return; }
   const D = await Promise.all(list.map(c => G.load('etf/' + c + '.json')));
+  const LS = await Promise.all(list.map(c => G.long(c)));
+  D.forEach((d, i) => { d.tr = LS[i]; });
   const row = (t, f, cls = '') => `<tr><td>${t}</td>${D.map((d, i) => `<td class="${cls}">${f(d, i)}</td>`).join('')}</tr>`;
   const sec = t => `<tr class="sec"><td colspan="${D.length + 1}">${t}</td></tr>`;
   const v = (x, dgt = 2, u = '') => x == null ? nd : `<span class="num">${fmt(x, dgt)}${u}</span>`;
@@ -199,12 +201,6 @@ const compare = async (box, arg) => {
 };
 
 /* ---------- 配息行事曆 ---------- */
-const stackBars = (cv, labels, layers, colors) => G.reg(cv, () => {
-  const { ctx, w } = G.setup(cv, 240), L = 6, R = 52, pw = w - L - R, bw = pw / labels.length, tot = labels.map((_, i) => G.sum(layers.map(l => l[i]))), mx = Math.max(1, ...tot) * 1.12, Y = v => 214 - v / mx * 196;
-  ctx.clearRect(0, 0, w, 240); ctx.textAlign = 'left';
-  for (const g of [0, mx / 1.12 / 2, mx / 1.12]) { ctx.strokeStyle = '#E6EAF1'; ctx.beginPath(); ctx.moveTo(L, Y(g) + .5); ctx.lineTo(L + pw, Y(g) + .5); ctx.stroke(); ctx.fillStyle = '#8B97AB'; ctx.fillText(Math.round(g).toLocaleString(), L + pw + 4, Y(g)); }
-  labels.forEach((lb, i) => { let acc = 0; layers.forEach((l, k) => { if (!l[i]) return; ctx.fillStyle = colors[k % colors.length]; ctx.fillRect(L + i * bw + bw * 0.18, Y(acc + l[i]), bw * 0.64, Y(acc) - Y(acc + l[i])); acc += l[i]; }); ctx.fillStyle = '#5C6A82'; ctx.textAlign = 'center'; ctx.fillText(lb, L + i * bw + bw / 2, 228); if (tot[i] && bw >= 42) { ctx.fillStyle = '#17233B'; ctx.fillText(Math.round(tot[i]).toLocaleString(), L + i * bw + bw / 2, Y(tot[i]) - 8); } });
-});
 const calendar = async (box, tab, arg) => {
   tab = ['up', 'proj', 'fill', 'cash'].includes(tab) ? tab : 'up';
   const C = await G.load('cal.json'), w = new Set(G.watch.list());
@@ -273,7 +269,7 @@ const calendar = async (box, tab, arg) => {
           ${valid.map((p, k) => `<tr><td><span style="color:${COLORS[k % 5]}">■</span> ${p.code}</td>${layers[k].map(x => `<td class="n">${x ? int(x) : '<span class="faint">·</span>'}</td>`).join('')}</tr>`).join('')}
           <tr><td><b>合計</b></td>${tot.map(x => `<td class="n"><b>${x ? int(x) : '0'}</b></td>`).join('')}</tr></table></div></section>` : ''}
     <div class="note warn" style="margin-top:14px"><b>這是歷史估算，不是保證。</b>算法：每檔取近 12 個月<b>實際</b>除息的月份與每單位金額 × 持有單位數，假設明年照舊。配息金額每期都會變，也可能改頻率或停配；配息可能來自收益平準金或本金。現金實際入帳在發放日，通常比除息日晚 2–5 週，表上是依除息月份歸屬。未計二代健保補充保費與所得稅。金額換張數以 ${date(C.date)} 收盤價計。</div>`;
-  if (valid.length) stackBars(box.querySelector('#cs-cv'), months.map(m => m + '月'), layers, COLORS);
+  if (valid.length) G.stackBars(box.querySelector('#cs-cv'), months.map(m => m + '月'), layers, COLORS);
   const save = () => { G.ls.set('cash', P); G.st.keepScroll = window.scrollY; G.route(); };
   box.querySelector('#cs-add').addEventListener('click', () => {
     const ci = box.querySelector('#cs-code'); let code = ci.dataset.code; if (!code) { const r = G.resolve(ci.value); code = r.code; }

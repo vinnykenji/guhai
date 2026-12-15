@@ -1,4 +1,4 @@
-/* 股海萬事通 v1.1 — 個股 AI 分析各頁 */
+/* 股海萬事通 v1.3 — 個股 AI 分析各頁 */
 (() => {
 const { esc, fmt, int, px, pct, sg, sgi, date, sum, clamp } = G;
 const P = G.pages;
@@ -62,7 +62,8 @@ P.ov = async (el, code) => {
   const [s, r] = await G.stock(code), sc = G.score(r), mo = G.momentum(r), i5 = instSum(s, 5), i20 = instSum(s, 20), n = s.c.length;
   const rangePos = r.hi52 > r.lo52 ? (r.c - r.lo52) / (r.hi52 - r.lo52) * 100 : 50;
   const news = s.news.slice(0, 3).map(x => `<div class="small" style="padding:3px 0;border-bottom:1px solid var(--soft)"><span class="mut num">${date(x[0]).slice(5)}</span> ${esc(x[2]).slice(0, 46)}</div>`).join('') || '<div class="small mut">近期無重大訊息</div>';
-  el.innerHTML = G.head(r, '個股 AI 分析總覽') + ETF_NOTE(r) + `<div class="grid g3" style="margin-top:12px">
+  const banner = await G.riskBanner();
+  el.innerHTML = banner + G.head(r, '個股 AI 分析總覽') + ETF_NOTE(r) + `<div class="grid g3" style="margin-top:12px">
     ${card('行情', `<div class="stats">${stat('開盤', px(s.o[n - 1]))}${stat('最高', px(s.h[n - 1]))}${stat('最低', px(s.l[n - 1]))}${stat('成交量', int(r.vol) + ' 張')}${stat('成交值', fmt(r.val, 1) + ' 億')}${stat('市值', r.cap ? int(r.cap) + ' 億' : '—')}</div>
       <div class="small mut" style="margin-top:10px">近 250 日區間位置（含息還原價）</div><div class="gauge" style="background:var(--soft)"><i style="left:${clamp(rangePos, 0, 100)}%"></i></div>
       <div class="small mut" style="display:flex;justify-content:space-between"><span class="num">低 ${px(r.lo52)}</span><span class="num">高 ${px(r.hi52)}</span></div>`)}
@@ -483,6 +484,8 @@ P.about = async el => {
       <li>規模＝發行單位數 × 淨值的估算；殖利率＝近 12 個月已除息配息合計 ÷ 最新收盤價。</li>
       <li><b>報酬一律是含息還原口徑</b>（配息在除息日以參考價再投入）：優先用官方「除權除息計算結果表」與「ETF 分割(反分割)恢復買賣參考價」，沒有官方列的日子用當日官方漲跌基準回推。價格跳動超過 20% 卻找不到官方依據時，不會默默當成漲跌，而是在該檔頁面標示「含息還原可能不完整」。歷史不夠長的期間顯示「資料不足」。</li>
       <li>配息行事曆的「已公告」與「推估」分開兩頁；推估只依歷史月份，不是公告。填息、月現金流都是回顧計算，不代表未來。</li>
+      <li>大盤風險溫度計只描述市場冷熱，權重與門檻全部公開；可回算的只有指數與成交量類指標，家數、法人、融資自建置日起累積。融資維持率沒有免費官方來源，標無資料。</li>
+      <li>投資組合穿透只拆到 ETF 前十大，其餘歸「未揭露」，所以單一個股曝險是下限。定期定額是歷史回顧，未計稅負。組合與試算設定只存在這台裝置的瀏覽器。</li>
       <li>不提供買賣建議、不預測漲跌、不設目標價。評分是透明規則的機械計算，不是任何人的專有 AI 模型。</li></ul>`)}
     ${card('評分規則全表', `<div class="tblwrap"><table class="t"><tr><th>面向（權重）</th><th>規則</th><th class="n">滿分</th><th>給分方式</th></tr>${G.GROUPS.map(([g, t, w]) => G.RULES.filter(x => x.g === g).map(x => `<tr><td>${t}（${w}）</td><td>${x.name}</td><td class="n">${x.max}</td><td style="white-space:normal">${x.rule}</td></tr>`).join('')).join('')}</table></div>`)}
     ${Object.keys(m.delisted || {}).length ? card('已下市移除的 ETF', Object.entries(m.delisted).map(([c, v]) => `<span class="chip">${c} ${esc(v.name || '')}（${date(v.removed)} 移除）</span>`).join(' ')) : ''}

@@ -1,4 +1,4 @@
-/* 股海萬事通 v1.1 — 核心：資料、搜尋、自動完成、路由、指標、評分、圖表 */
+/* 股海萬事通 v1.3 — 核心：資料、搜尋、自動完成、路由、指標、評分、圖表 */
 const G = window.G = { pages: {}, charts: [], cache: {}, st: {} };
 
 /* ---------- 小工具 ---------- */
@@ -142,7 +142,7 @@ G.NAV = [
   ['alert', '持倉警示'], ['watch', '自選選股', '★'], ['report', '任務報告'], ['chain', '產業星鏈'], ['indcmp', '產業比較'],
   ['fund', '基本面'], ['val', '財報估值'], ['chip', '籌碼風險'], ['ai', 'AI研判'], ['news', '相關新聞'], ['about', '資料與模型說明']
 ];
-G.NOCODE = new Set(['watch', 'alert', 'indcmp', 'about']);
+G.NOCODE = new Set(['watch', 'alert', 'indcmp', 'about', 'risk', 'pf', 'dca']);
 G.href = (page, code) => '#/' + page + (G.NOCODE.has(page) ? '' : '/' + (code || G.st.code));
 G.go = h => { if (location.hash === h) G.route(); else location.hash = h; };
 /* 輸入代號後的去向：ETF → ETF 詳情；個股 → 目前所在的分析頁（或總覽） */
@@ -152,6 +152,7 @@ G.pick = code => {
   G.go('#/' + cur + '/' + code);
 };
 G.setCode = c => { if (G.nm[c]) { G.st.code = c; G.ls.set('code', c); } };
+G.TOPNAV = [['risk', '大盤風險', '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v9.5"/><circle cx="12" cy="17" r="3.5"/></svg>'], ['pf', '投資組合', '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12l6 6"/></svg>'], ['dca', '定期定額', '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20v-5M12 20V10M19 20V4"/></svg>']];
 G.renderNav = () => {
   const page = G.st.page || 'ov', inEtf = page.startsWith('etf'), sub = inEtf ? (G.st.sub || '') : null;
   const n = G.meta.counts.etf, w = G.watch.list().length, nc = G.ls.get('cmpetf', []).length;
@@ -160,8 +161,10 @@ G.renderNav = () => {
     `<a href="#/etf" class="etf-entry ${sub === '' ? 'on' : ''}"><span>ETF介紹</span><span class="cnt num">${n} 檔</span></a>
      <a href="#/etf/cmp" class="etf-sub ${sub === 'cmp' ? 'on' : ''}"><span>ETF比較</span>${nc ? `<span class="cnt num">${nc}</span>` : ''}</a>
      <a href="#/etf/cal" class="etf-sub ${sub === 'cal' ? 'on' : ''}"><span>配息行事曆</span></a>
+     ${G.TOPNAV.map(([k, t]) => `<a href="#/${k}" class="etf-sub ${page === k ? 'on' : ''}"><span>${t}</span></a>`).join('')}
      <div class="sec">個股 AI 分析</div>` + G.NAV.map(link).join('');
-  const m = [['etf', 'ETF', '▦', '#/etf', ''], ['etf', '比較', '⇄', '#/etf/cmp', 'cmp'], ['etf', '配息', '▤', '#/etf/cal', 'cal'], ['ov', '總覽', '◧'], ['watch', '自選', '★'], ['more', '更多', '☰', '#more']];
+  const m = [['etf', 'ETF', '▦', '#/etf', ''], ['etf', '比較', '⇄', '#/etf/cmp', 'cmp'], ['etf', '配息', '▤', '#/etf/cal', 'cal'],
+    ...G.TOPNAV.map(([k, t, ic]) => [k, t.slice(-2), ic, '#/' + k]), ['ov', '總覽', '◧'], ['watch', '自選', '★']];
   document.getElementById('mnav').innerHTML = m.map(([k, t, ic, h, sb]) =>
     `<a href="${h || G.href(k)}" class="${k === 'etf' ? 'etf-entry ' : ''}${(k === 'etf' ? sub === sb : !inEtf && page === k) ? 'on' : ''}"><span class="ic">${ic}</span>${t}</a>`).join('');
   document.getElementById('side-foot').innerHTML = `資料日 ${G.date(G.meta.date)}（盤後）<br>來源：證交所、櫃買中心、集保、投信投顧公會<br><a href="#/about">資料與模型說明</a>`;
@@ -416,6 +419,23 @@ G.kchart = (cv, s, o) => {
   if (o.onHover) o.onHover(N - 1, { ma, kd, macd, rsi });
   ch.ind = { ma, kd, macd, rsi };
   return ch;
+};
+
+/* 堆疊柱狀（月現金流） */
+G.stackBars = (cv, labels, layers, colors) => G.reg(cv, () => {
+  const { ctx, w } = G.setup(cv, 240), L = 6, R = 52, pw = w - L - R, bw = pw / labels.length, tot = labels.map((_, i) => G.sum(layers.map(l => l[i]))), mx = Math.max(1, ...tot) * 1.12, Y = v => 214 - v / mx * 196;
+  ctx.clearRect(0, 0, w, 240); ctx.textAlign = 'left';
+  for (const g of [0, mx / 1.12 / 2, mx / 1.12]) { ctx.strokeStyle = '#E6EAF1'; ctx.beginPath(); ctx.moveTo(L, Y(g) + .5); ctx.lineTo(L + pw, Y(g) + .5); ctx.stroke(); ctx.fillStyle = '#8B97AB'; ctx.fillText(Math.round(g).toLocaleString(), L + pw + 4, Y(g)); }
+  labels.forEach((lb, i) => { let acc = 0; layers.forEach((l, k) => { if (!l[i]) return; ctx.fillStyle = colors[k % colors.length]; ctx.fillRect(L + i * bw + bw * 0.18, Y(acc + l[i]), bw * 0.64, Y(acc) - Y(acc + l[i])); acc += l[i]; }); ctx.fillStyle = '#5C6A82'; ctx.textAlign = 'center'; ctx.fillText(lb, L + i * bw + bw / 2, 228); if (tot[i] && bw >= 42) { ctx.fillStyle = '#17233B'; ctx.fillText(Math.round(tot[i]).toLocaleString(), L + i * bw + bw / 2, Y(tot[i]) - 8); } });
+});
+
+/* 長序列（含息還原收盤，最長約 10 年）：共用日曆 days.json ＋ 各檔 l/<code>.json */
+G.long = async code => {
+  const [days, l] = await Promise.all([G.load('days.json'), G.load('l/' + code + '.json')]);
+  const d = [], c = [], idx = new Map();
+  l.c.forEach((v, i) => { if (v != null) { idx.set(l.i0 + i, d.length); d.push(days[l.i0 + i]); c.push(v); } });
+  const ev = l.ev.filter(e => idx.has(e[0])).map(e => ({ i: idx.get(e[0]), f: e[1], cash: e[2] }));
+  return { d, c, ev };
 };
 
 /* ---------- 共用頁面片段 ---------- */

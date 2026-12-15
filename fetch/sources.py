@@ -32,13 +32,21 @@ def _k(x):
 
 
 # ---------------------------------------------------------------- 每日行情
+def _paren(x):
+    """'1,849(29)' -> (1849, 29)"""
+    m = re.match(r"\s*([\d,]+)\s*(?:\(([\d,]+)\))?", strip(x))
+    return (int(m.group(1).replace(",", "")), int((m.group(2) or "0").replace(",", ""))) if m else (None, None)
+
+
 def twse_quotes(d):
-    """回傳 (quotes, names)；非交易日/尚未公布回傳 (None, None)。
-    quotes[code] = [開, 高, 低, 收, 成交股數, 成交金額, 漲跌]"""
+    """回傳 (quotes, names, mk)；非交易日/尚未公布回傳 (None, None, None)。
+    quotes[code] = [開, 高, 低, 收, 成交股數, 成交金額, 漲跌]
+    mk = 大盤摘要：加權指數收盤與漲跌、總成交金額、股票上漲/漲停/下跌/跌停/持平家數（同一份 MI_INDEX 回應）"""
     j = get_json(f"{TWSE}/afterTrading/MI_INDEX?date={d}&type=ALLBUT0999&response=json")
-    tbl = next((t for t in j.get("tables", []) if "每日收盤行情" in (t.get("title") or "")), None)
+    tables = j.get("tables", [])
+    tbl = next((t for t in tables if "每日收盤行情" in (t.get("title") or "")), None)
     if j.get("stat") != "OK" or not tbl or not tbl.get("data"):
-        return None, None
+        return None, None, None
     q, names = {}, {}
     for r in tbl["data"]:
         code = r[0].strip()
@@ -51,7 +59,25 @@ def twse_quotes(d):
         q[code] = [num(r[5]), num(r[6]), num(r[7]), num(r[8]),
                    int(num(r[2]) or 0), int(num(r[4]) or 0), chg]
         names[code] = r[1].strip()
-    return q, names
+    mk = {}
+    try:
+        for t in tables:
+            for r in t.get("data") or []:
+                k = strip(r[0])
+                if k == "發行量加權股價指數":
+                    v = num(r[3])
+                    mk["ix"], mk["ixchg"] = num(r[1]), (-v if (v is not None and "-" in strip(r[2])) else v)
+                elif k.startswith("總計"):
+                    mk["val"] = num(r[1])
+                elif k.startswith("上漲") and len(r) >= 3:
+                    mk["up"], mk["upl"] = _paren(r[2])
+                elif k.startswith("下跌") and len(r) >= 3:
+                    mk["dn"], mk["dnl"] = _paren(r[2])
+                elif k == "持平" and len(r) >= 3:
+                    mk["flat"] = _paren(r[2])[0]
+    except Exception as e:  # noqa: BLE001
+        print("  mk parse", d, e)
+    return q, names, mk
 
 
 def compact(q):
@@ -109,8 +135,17 @@ def tpex_inst(d):
     return out
 
 
+def _twse_margin_total(tables):
+    for t in tables:
+        for r in t.get("data") or []:
+            if strip(r[0]).startswith("融資金額"):
+                v = num(r[5])
+                return v * 1000 if v is not None else None
+    return None
+
+
 def twse_margin(d):
-    """margin[code] = [融資餘額, 融券餘額]（張）"""
+    """回傳 (margin, 融資金額合計(元))；margin[code] = [融資餘額, 融券餘額]（張）"""
     j = get_json(f"{TWSE}/marginTrading/MI_MARGN?date={d}&selectType=ALL&response=json")
     tbl = next((t for t in j.get("tables", []) if "彙總" in (t.get("title") or "")), None)
     if not tbl or not tbl.get("data"):
@@ -120,7 +155,21 @@ def twse_margin(d):
         code = r[0].strip()
         if ok_code(code):
             out[code] = [int(num(r[6]) or 0), int(num(r[12]) or 0)]
-    return out
+    return out, _twse_margin_total(j.get("tables", []))
+
+
+def twse_margin_total(d):
+    """只取「信用交易統計」摘要（selectType=MS，回應很小）：全市場融資金額（元）"""
+    j = get_json(f"{TWSE}/marginTrading/MI_MARGN?date={d}&selectType=MS&response=json")
+    return _twse_margin_total(j.get("tables", []))
+
+
+def _tpex_margin_total(tbl):
+    for r in tbl.get("summary") or []:
+        if any("融資金" in strip(x) for x in r[:3]):
+            v = num(r[6])
+            return v * 1000 if v is not None else None
+    return None
 
 
 def tpex_margin(d):
@@ -135,7 +184,86 @@ def tpex_margin(d):
         code = r[0].strip()
         if ok_code(code):
             out[code] = [int(num(r[6]) or 0), int(num(r[14]) or 0)]
+    return out, _tpex_margin_total(tbls[0])
+
+
+# ---------------------------------------------------------------- 大盤：指數、家數、法人金額、期貨
+def twse_index_month(ym):
+    """證交所「每日市場成交資訊」(FMTQIK) 一個月：[(date, 加權指數, 漲跌點數, 成交金額)]"""
+    j = get_json(f"{TWSE}/afterTrading/FMTQIK?date={ym}01&response=json")
+    return [(roc_to_ymd(r[0]), num(r[4]), num(r[5]), num(r[2])) for r in j.get("data") or [] if roc_to_ymd(r[0])]
+
+
+def tpex_index_month(ym):
+    """櫃買「日成交量值指數」一個月：[(date, 櫃買指數, 漲跌, 成交金額(元))]"""
+    j = get_json(f"{TPEX}/afterTrading/tradingIndex?date={ym[:4]}/{ym[4:6]}/01&response=json")
+    out = []
+    for r in (j.get("tables") or [{}])[0].get("data") or []:
+        d, amt = roc_to_ymd(r[0]), num(r[2])
+        if d:
+            out.append((d, num(r[4]), num(r[5]), amt * 1000 if amt is not None else None))
     return out
+
+
+def tpex_highlight(d):
+    """櫃買「上櫃股票當日彙總資訊」：上漲/漲停/下跌/跌停/平盤家數"""
+    j = get_json(f"{TPEX}/afterTrading/highlight?date={_slash(d)}&response=json")
+    t = (j.get("tables") or [{}])[0]
+    if not t.get("data") or (t.get("date") and roc_to_ymd(t["date"]) != d) or (j.get("date") and str(j["date"]) != d):
+        return None
+    f = dict(zip(t.get("fields") or [], t["data"][0]))
+    g = lambda k: int(num(f.get(k)) or 0)  # noqa: E731
+    return {"up": g("上漲家數"), "upl": g("漲停家數"), "dn": g("下跌家數"), "dnl": g("跌停家數"), "flat": g("平盤家數")}
+
+
+def twse_inst_amt(d):
+    """證交所「三大法人買賣金額統計表」(BFI82U)：{f 外資, t 投信, d 自營, tot 合計}（買賣差額，元）"""
+    j = get_json(f"{TWSE}/fund/BFI82U?dayDate={d}&type=day&response=json")
+    if j.get("stat") != "OK" or not j.get("data"):
+        return None
+    out = {"f": 0, "t": 0, "d": 0, "tot": None}
+    for r in j["data"]:
+        k, v = strip(r[0]), num(r[3]) or 0
+        if k.startswith("外資"):
+            out["f"] += v
+        elif k.startswith("投信"):
+            out["t"] += v
+        elif k.startswith("自營商"):
+            out["d"] += v
+        elif k.startswith("合計"):
+            out["tot"] = v
+    if out["tot"] is None:
+        out["tot"] = out["f"] + out["t"] + out["d"]
+    return out
+
+
+def tpex_inst_amt(d):
+    j = get_json(f"{TPEX}/insti/summary?date={_slash(d)}&type=Daily&response=json")
+    t = (j.get("tables") or [{}])[0]
+    if not t.get("data") or roc_to_ymd(t.get("date") or d) != d:
+        return None
+    out = {}
+    for r in t["data"]:
+        k, v = strip(r[0]), num(r[3]) or 0
+        if k.startswith("外資及陸資合計"):
+            out["f"] = v
+        elif k == "投信":
+            out["t"] = v
+        elif k.startswith("自營商合計"):
+            out["d"] = v
+        elif k.startswith("三大法人合計"):
+            out["tot"] = v
+    out.setdefault("tot", out.get("f", 0) + out.get("t", 0) + out.get("d", 0))
+    return out
+
+
+def taifex_foreign_tx():
+    """期交所 OpenAPI「三大法人-區分各期貨契約-依日期」：外資及陸資的臺股期貨未平倉淨口數。回傳 (date, 口數)"""
+    j = get_json("https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate")
+    for r in j:
+        if strip(r.get("ContractCode")) == "臺股期貨" and strip(r.get("Item")).startswith("外資"):
+            return str(r.get("Date")), int(num(r.get("OpenInterest(Net)")) or 0)
+    return None, None
 
 
 def pe_latest():

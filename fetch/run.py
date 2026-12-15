@@ -27,6 +27,7 @@ MARGIN_DAYS = int(os.environ.get("MARGIN_DAYS", "90"))
 HOLD_MONTHS = int(os.environ.get("HOLD_MONTHS", "13"))
 SPEC_LIMIT = int(os.environ.get("SPEC_LIMIT", "420"))
 SPEC_PER_RUN = int(os.environ.get("SPEC_PER_RUN", "45"))
+INDEX_MONTHS_PER_RUN = int(os.environ.get("INDEX_MONTHS_PER_RUN", "45"))
 LIGHT = os.environ.get("LIGHT") == "1"
 
 TODAY = today()
@@ -41,57 +42,89 @@ def weekdays_back(n):
         d -= dt.timedelta(days=1)
 
 
+LIGHT_DAYS = int(os.environ.get("LIGHT_DAYS", "45"))   # 大盤溫度計用的輕量資料（法人金額、融資金額、上櫃家數）回補天數
+LIGHT_PARTS = {"tb", "ob", "oh", "mt", "ot"}
+
+
 def update_day(d, parts):
-    """補齊某一日的缺漏區塊（證交所、櫃買兩個主機並行）。回傳 'ok' / 'closed' / 'pending'。"""
+    """補齊某一日的缺漏區塊（證交所、櫃買兩個主機並行）。回傳 'ok' / 'closed' / 'pending'。
+    區塊：tq/oq 行情、ti/oi 個股法人、tm/om 個股融資券、mk 上市大盤摘要、oh 上櫃家數、
+          tb/ob 三大法人買賣金額、mt/ot 全市場融資金額"""
     if d in CLOSED:
         return "closed"
     day = load_day(d)
     recent = (TODAY - parse_ymd(d)).days
     res = {}
+    redo_mk = "tq" in day and "mk" not in day and recent <= LIGHT_DAYS      # 舊檔沒有大盤摘要：重抓一次行情回應
+
+    def want(key):
+        if key == "tq":
+            return "tq" not in day or redo_mk
+        return key not in day and key in parts
 
     def run_group(steps):
         for key, fn in steps:
-            if key in day or (key != "tq" and key not in parts):
+            if not want(key):
                 continue
             try:
-                res[key] = fn()
+                if key == "mt" and isinstance(res.get("tm"), tuple):
+                    res[key] = res["tm"][1]
+                elif key == "ot" and isinstance(res.get("om"), tuple):
+                    res[key] = res["om"][1]
+                elif key == "ot":
+                    r = S.tpex_margin(d)
+                    res[key] = r[1] if r else None
+                else:
+                    res[key] = fn()
             except Exception as e:  # noqa: BLE001
                 print(f"  {d} {key} failed: {e}")
                 res[key] = "ERR"
 
-    g_twse = [("tq", lambda: S.twse_quotes(d)), ("ti", lambda: S.twse_inst(d)), ("tm", lambda: S.twse_margin(d))]
-    g_tpex = [("oq", lambda: S.tpex_quotes(d)), ("oi", lambda: S.tpex_inst(d)), ("om", lambda: S.tpex_margin(d))]
+    g_twse = [("tq", lambda: S.twse_quotes(d)), ("ti", lambda: S.twse_inst(d)), ("tm", lambda: S.twse_margin(d)),
+              ("tb", lambda: S.twse_inst_amt(d)), ("mt", lambda: S.twse_margin_total(d))]
+    g_tpex = [("oq", lambda: S.tpex_quotes(d)), ("oi", lambda: S.tpex_inst(d)), ("om", lambda: S.tpex_margin(d)),
+              ("ob", lambda: S.tpex_inst_amt(d)), ("oh", lambda: S.tpex_highlight(d)), ("ot", None)]
     with ThreadPoolExecutor(2) as ex:
         list(ex.map(run_group, [g_twse, g_tpex]))
 
+    r = res.get("tq")
     if "tq" not in day:
-        r = res.get("tq")
         if r == "ERR" or r is None:
             return "pending"
-        q, names = r
+        q, names, mk = r
         if q is None:
             if recent > 1:
                 CLOSED.add(d)
                 return "closed"
             return "pending"
         day["tq"] = S.compact(q) if recent > FULL_DAYS else q
+        if mk:
+            day["mk"] = mk
         if recent <= 12:
             day["tn"] = names
+    elif redo_mk and r and r != "ERR" and r[2]:
+        day["mk"] = r[2]
     r = res.get("oq")
     if r and r != "ERR" and r[0]:
         day["oq"] = S.compact(r[0]) if recent > FULL_DAYS else r[0]
         if recent <= 12:
             day["on"], day["os"] = r[1][0], r[1][1]
-    for key in ("ti", "oi", "tm", "om"):
+    for key, tot in (("tm", "mt"), ("om", "ot")):
         r = res.get(key)
         if r and r != "ERR":
+            day[key] = r[0]
+            if r[1] is not None:
+                day[tot] = r[1]
+    for key in ("ti", "oi", "tb", "ob", "oh", "mt", "ot"):
+        r = res.get(key)
+        if r is not None and r != "ERR" and key not in day:
             day[key] = r
     if res:
         save_day(d, day)
     return "ok"
 
 
-ALL_PARTS = {"oq", "ti", "oi", "tm", "om"}
+ALL_PARTS = {"oq", "ti", "oi", "tm", "om"} | LIGHT_PARTS
 
 
 def latest_days():
@@ -258,7 +291,7 @@ def step_corp_actions():
     except Exception as x:  # noqa: BLE001
         mark("ETF 分割（反分割）恢復買賣參考價（證交所）", False, msg=x)
 
-    d_from = ymd(TODAY - dt.timedelta(days=366 * 6))
+    d_from = ymd(TODAY - dt.timedelta(days=max(366 * 6, BACKFILL_DAYS + 200)))
     start = d_from if (not div["from"] or div["from"] > d_from) else ymd(TODAY - dt.timedelta(days=150))
     n, ok = 0, True
 
@@ -305,6 +338,51 @@ def step_corp_actions():
         div["from"] = min(div["from"] or start, start)
     save("etf/div.json", div)
     mark("ETF 收益分配（證交所）", n > 0 and ok, n)
+
+
+def months_back(n):
+    y, m = TODAY.year, TODAY.month
+    for _ in range(n):
+        yield f"{y}{m:02d}"
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+
+
+def step_index():
+    """加權指數、櫃買指數的每日收盤與成交金額（官方按月提供）。當月每次更新，歷史月份每輪補一批。"""
+    ix = load("index.json", {"T": {}, "O": {}, "done": {"T": [], "O": []}})
+    cur = f"{TODAY.year}{TODAY.month:02d}"
+    n_months = BACKFILL_DAYS // 30 + 2
+    for mkt, fn, per_run in (("T", S.twse_index_month, INDEX_MONTHS_PER_RUN), ("O", S.tpex_index_month, INDEX_MONTHS_PER_RUN)):
+        todo = [ym for ym in months_back(n_months) if ym == cur or ym not in ix["done"][mkt]][:per_run + 1]
+        n = 0
+        for ym in todo:
+            if used() > 0.5:
+                break
+            try:
+                rows = fn(ym)
+                for d, close, chg, val in rows:
+                    if close:
+                        ix[mkt][d] = [close, chg, val]
+                if ym != cur and ym not in ix["done"][mkt]:
+                    ix["done"][mkt].append(ym)
+                n += 1
+            except Exception as e:  # noqa: BLE001
+                print("  index", mkt, ym, e)
+                break
+        mark("加權指數與成交金額（證交所）" if mkt == "T" else "櫃買指數與成交金額（櫃買中心）", n > 0, len(ix[mkt]),
+             f"已有 {len(ix['done'][mkt]) + 1} 個月")
+    save("index.json", ix)
+    try:
+        d, net = S.taifex_foreign_tx()
+        if d and net is not None:
+            fut = load("fut.json", {}) or {}
+            fut[d] = net
+            save("fut.json", fut)
+        mark("外資臺股期貨未平倉淨口數（期交所 OpenAPI）", bool(d), msg=f"資料日 {d}")
+    except Exception as e:  # noqa: BLE001
+        mark("外資臺股期貨未平倉淨口數（期交所 OpenAPI）", False, msg=e)
 
 
 def step_tdcc():
@@ -421,10 +499,11 @@ def backfill():
         if d in CLOSED:
             continue
         age = (TODAY - parse_ymd(d)).days
-        parts = {"oq"} | ({"ti", "oi"} if age <= FULL_DAYS else set()) | ({"tm", "om"} if age <= MARGIN_DAYS else set())
+        parts = ({"oq"} | ({"ti", "oi"} if age <= FULL_DAYS else set()) | ({"tm", "om"} if age <= MARGIN_DAYS else set())
+                 | (LIGHT_PARTS if age <= LIGHT_DAYS else set()))
         if d in done:
             day = load_day(d)
-            if all(k in day for k in parts) and "tq" in day:
+            if all(k in day for k in parts) and "tq" in day and ("mk" in day or age > LIGHT_DAYS):
                 continue
         st = update_day(d, parts)
         n += 1
@@ -450,8 +529,10 @@ def save_progress():
     hold_done = sum(1 for v in idx.values() if v.get("done"))
     meta = load("etf/meta.json", {}) or {}
     spec_left = sum(1 for e in meta.values() if "spec" not in e and "spec_miss" not in e)
-    prog = {"backfill_left": left, "hold_months_done": hold_done, "hold_months_want": HOLD_MONTHS, "spec_left": spec_left,
-            "more": bool(left > 3 or hold_done < min(HOLD_MONTHS, 12) or spec_left > 5)}
+    ixd = (load("index.json", {}) or {}).get("done", {"T": [], "O": []})
+    index_left = max(0, BACKFILL_DAYS // 30 - min(len(ixd.get("T", [])), len(ixd.get("O", []))))
+    prog = {"backfill_left": left, "index_months_left": index_left, "hold_months_done": hold_done, "hold_months_want": HOLD_MONTHS, "spec_left": spec_left,
+            "more": bool(left > 3 or hold_done < min(HOLD_MONTHS, 12) or spec_left > 5 or index_left > 2)}
     save("progress.json", prog)
     print("[progress]", prog, flush=True)
 
@@ -469,6 +550,8 @@ def main():
     step_pe()
     step_nav()
     if not LIGHT:
+        step("大盤指數")
+        step_index()
         step("ETF 清單與規格")
         step_etf_meta()
         step("除權息與配息")
