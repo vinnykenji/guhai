@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import sources as S  # noqa: E402
-from common import (MAX_MINUTES, STATS, STATUS, T0, HOST_DOWN, day_list, guarded, load, load_day, mark, out_of_time, parse_ymd, save, save_day,  # noqa: E402
+from common import (MAX_MINUTES, STATS, STATUS, T0, HOST_DOWN, day_list, guarded, load, load_day, mark, parse_ymd, used, save, save_day,  # noqa: E402
                     today, ymd)
 
 BACKFILL_DAYS = int(os.environ.get("BACKFILL_DAYS", "760"))
@@ -174,7 +174,7 @@ def step_etf_meta():
                    key=lambda c: meta[c].get("spec_at", ""))
     n_ok = n_fail = 0
     for c in (todo + stale[:15])[:SPEC_LIMIT]:
-        if out_of_time(40):
+        if used() > 0.45:
             break
         e = meta[c]
         try:
@@ -287,7 +287,7 @@ def step_sitca():
             age = (TODAY - parse_ymd(info["at"])).days if info.get("at") else 999
             if info.get("done") and not (ym == latest and age >= 5):
                 continue
-            if out_of_time(60):
+            if used() > 0.85:
                 break
             data = {} if (ym == latest and info.get("done")) else (load(f"hold/{ym}.json", {}) or {})
             done_cls = set() if (ym == latest and info.get("done")) else set(info.get("cls", []))
@@ -370,7 +370,7 @@ def backfill():
     done = set(day_list())
     n = 0
     for d in weekdays_back(BACKFILL_DAYS):
-        if out_of_time(25):
+        if used() > 0.88:
             print("backfill: 時間預算用完，下次接續")
             break
         if d in CLOSED:
@@ -389,6 +389,25 @@ def backfill():
     save("closed.json", sorted(CLOSED))
     have = day_list()
     mark("歷史行情與法人回補", True, len(have), f"{have[0] if have else '-'} ~ {have[-1] if have else '-'}")
+
+
+def save_progress():
+    """還剩多少沒補完（給排程判斷要不要自動接續下一輪）。"""
+    left = 0
+    for d in weekdays_back(BACKFILL_DAYS):
+        if d in CLOSED or (TODAY - parse_ymd(d)).days <= 2:
+            continue
+        day = load_day(d)
+        if not all(k in day for k in ("tq", "oq", "ti", "oi")):
+            left += 1
+    idx = load("hold/index.json", {}) or {}
+    hold_done = sum(1 for v in idx.values() if v.get("done"))
+    meta = load("etf/meta.json", {}) or {}
+    spec_left = sum(1 for e in meta.values() if "spec" not in e)
+    prog = {"backfill_left": left, "hold_months_done": hold_done, "hold_months_want": HOLD_MONTHS, "spec_left": spec_left,
+            "more": bool(left > 3 or hold_done < min(HOLD_MONTHS, 12) or spec_left > 5)}
+    save("progress.json", prog)
+    print("[progress]", prog, flush=True)
 
 
 def step(name):
@@ -416,7 +435,8 @@ def main():
         th = threading.Thread(target=step_sitca, daemon=True)
         th.start()
         backfill()
-        th.join(timeout=max(60, (MAX_MINUTES - 12) * 60 - (__import__("time").time() - T0)))
+        th.join(timeout=max(60, (0.97 - used()) * MAX_MINUTES * 60))
+        save_progress()
     for h, (n, sec, by) in sorted(STATS.items()):
         print(f"[stats] {h}: {n} 次，平均 {sec / n:.1f}s，共 {by / 1e6:.1f}MB")
     if HOST_DOWN:

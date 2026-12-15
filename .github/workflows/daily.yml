@@ -9,11 +9,15 @@ on:
       mode:
         description: "full=完整更新＋回補；light=只補最新交易日；build=只重建網站"
         default: "full"
+      cycle:
+        description: "自動接續的輪次（不用填）"
+        default: "0"
   push:
     branches: [main]
     paths: ["fetch/**", "web/**", ".github/workflows/**"]
 
 permissions:
+  actions: write
   contents: write
   pages: write
   id-token: write
@@ -66,7 +70,7 @@ jobs:
             light) LIGHT=1 python fetch/run.py ;;
             probe) BACKFILL_DAYS=12 MARGIN_DAYS=12 HOLD_MONTHS=2 SPEC_LIMIT=10 python fetch/run.py ;;
             mid)   MAX_MINUTES=75 HOLD_MONTHS=4 python fetch/run.py ;;
-            *)     MAX_MINUTES=300 python fetch/run.py ;;
+            *)     MAX_MINUTES=60 python fetch/run.py ;;
           esac
 
       - name: 儲存累積資料
@@ -88,3 +92,15 @@ jobs:
           path: dist
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      - name: 還沒補完就自動接續下一輪
+        if: steps.mode.outputs.mode == 'full' || steps.mode.outputs.mode == 'mid'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CYCLE: ${{ github.event.inputs.cycle || '0' }}
+        run: |
+          MORE=$(python -c "import json;print(json.load(open('store/progress.json')).get('more'))" 2>/dev/null || echo False)
+          echo "more=$MORE cycle=$CYCLE"
+          if [ "$MORE" = "True" ] && [ "$CYCLE" -lt 14 ]; then
+            gh workflow run daily.yml --repo "$GITHUB_REPOSITORY" -f mode=full -f cycle=$((CYCLE + 1))
+          fi

@@ -33,8 +33,9 @@ T0 = time.time()
 MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "300"))
 
 
-def out_of_time(margin_min=0):
-    return (time.time() - T0) / 60 > MAX_MINUTES - margin_min
+def used():
+    """已用掉的時間預算比例（0～1）。"""
+    return (time.time() - T0) / 60 / MAX_MINUTES
 
 
 STATS = {}           # 主機 -> [請求數, 總秒數, 總位元組]
