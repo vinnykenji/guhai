@@ -87,7 +87,8 @@ G.xray = async items => {
   const total = sum(H.map(h => h.mv));
   await Promise.all(H.map(async h => { h.w = total ? h.mv / total * 100 : 0; if (h.etf) h.d = await G.load('etf/' + h.code + '.json'); else h.s = (await G.stock(h.code))[0]; }));
   const expo = new Map(), sect = new Map(), asset = new Map();
-  const add = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
+  const sectName = {};
+  const add = (m, k, v) => { if (m === sect && k !== UNDISC) { const b = k.replace(/業$/, ''); k = sectName[b] || (sectName[b] = /業$/.test(k) || /其他|未分類/.test(k) ? k : k + '業'); } m.set(k, (m.get(k) || 0) + v); };
   const put = (key, name, code, src, w, direct) => { if (!expo.has(key)) expo.set(key, { key, name, code, direct: 0, via: 0, src: [] }); const e = expo.get(key); if (direct) e.direct += w; else e.via += w; e.src.push([src, w]); };
   let terW = 0, terCov = 0, yldW = 0, annual = 0, noTer = [], noHold = [], scaled = [];
   const months = Array.from({ length: 12 }, () => 0), layers = [];
