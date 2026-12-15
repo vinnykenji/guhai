@@ -226,7 +226,11 @@ def issuer_short(issuer, name):
     return (issuer or "其他").replace("證券投資信託股份有限公司", "").replace("投信", "")[:6] or "其他"
 
 
+BUCKET_ORDER = {}
+
+
 def bucket(v, edges, labels, none="無資料"):
+    BUCKET_ORDER.setdefault(tuple(labels), labels + [none])
     if v is None:
         return none
     for e, lab in zip(edges, labels):
@@ -581,7 +585,7 @@ def main():
         age = (ld - parse_ymd(e["listed"])).days / 365.25 if e.get("listed") else None
         if n12 >= 10:
             freq = "月配"
-        elif n12 >= 5:
+        elif n12 >= 6:
             freq = "雙月配"
         elif n12 >= 3:
             freq = "季配"
@@ -668,6 +672,8 @@ def main():
                 for v in r["tags"].get(g, []):
                     cnt[v] += 1
             order = TAG_ORDER.get(g)
+            if not order:
+                order = next((o for o in BUCKET_ORDER.values() if set(cnt) <= set(o)), None)
             vals = [v for v in order if v in cnt] + sorted(v for v in cnt if v not in order) if order else list(cnt)
             if g in ("發行公司", "主動式發行公司", "主動式經理人"):
                 vals = sorted(cnt, key=lambda v: -cnt[v])

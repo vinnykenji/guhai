@@ -1,1 +1,42 @@
-<!doctype html><meta charset="utf-8"><title>股海萬事通</title><p>建置中…</p>
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>股海萬事通｜台股與ETF AI分析</title>
+<meta name="description" content="台股與 ETF 盤後分析：全部上市櫃 ETF 分類與詳情、個股技術／籌碼／基本面透明規則評分。資料來自官方公開資訊，不提供買賣建議。">
+<meta name="theme-color" content="#14213D">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side" aria-label="主選單">
+    <a class="brand" href="#/ov">
+      <span class="brand-t">股海萬事通</span>
+      <span class="brand-s"><span>台股與ETF AI分析</span><span class="ver">v1.0</span></span>
+    </a>
+    <nav id="nav"></nav>
+    <div class="side-foot" id="side-foot"></div>
+  </aside>
+  <div id="mainwrap">
+    <header id="top">
+      <button id="menu-btn" class="icon-btn" aria-label="開啟選單">☰</button>
+      <div class="ac top-search">
+        <input id="q" class="codein" type="search" autocomplete="off" spellcheck="false"
+               placeholder="輸入股號或名稱，例如 2330、台積、台灣50" aria-label="輸入股號或名稱分析">
+        <button id="q-go" class="btn primary">分析</button>
+      </div>
+      <div id="top-cur"></div>
+    </header>
+    <main id="main" tabindex="-1"><div class="loading">載入資料中…</div></main>
+    <footer id="foot"></footer>
+  </div>
+  <nav id="mnav" aria-label="手機導覽"></nav>
+  <div id="sheet" hidden></div>
+</div>
+<script src="app.js"></script>
+<script src="pages.js"></script>
+<script src="etf.js"></script>
+<script>G.boot();</script>
+</body>
+</html>
