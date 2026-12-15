@@ -11,11 +11,13 @@
 import datetime as dt
 import os
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import sources as S  # noqa: E402
-from common import (STATUS, day_list, guarded, load, load_day, mark, out_of_time, parse_ymd, save, save_day,  # noqa: E402
+from common import (MAX_MINUTES, STATS, STATUS, T0, HOST_DOWN, day_list, guarded, load, load_day, mark, out_of_time, parse_ymd, save, save_day,  # noqa: E402
                     today, ymd)
 
 BACKFILL_DAYS = int(os.environ.get("BACKFILL_DAYS", "760"))
@@ -37,44 +39,51 @@ def weekdays_back(n):
 
 
 def update_day(d, parts):
-    """補齊某一日的缺漏區塊。回傳 'ok' / 'closed' / 'pending'。"""
+    """補齊某一日的缺漏區塊（證交所、櫃買兩個主機並行）。回傳 'ok' / 'closed' / 'pending'。"""
     if d in CLOSED:
         return "closed"
     day = load_day(d)
-    dirty = False
-    is_recent = (TODAY - parse_ymd(d)).days <= 1
+    recent = (TODAY - parse_ymd(d)).days
+    res = {}
+
+    def run_group(steps):
+        for key, fn in steps:
+            if key in day or (key != "tq" and key not in parts):
+                continue
+            try:
+                res[key] = fn()
+            except Exception as e:  # noqa: BLE001
+                print(f"  {d} {key} failed: {e}")
+                res[key] = "ERR"
+
+    g_twse = [("tq", lambda: S.twse_quotes(d)), ("ti", lambda: S.twse_inst(d)), ("tm", lambda: S.twse_margin(d))]
+    g_tpex = [("oq", lambda: S.tpex_quotes(d)), ("oi", lambda: S.tpex_inst(d)), ("om", lambda: S.tpex_margin(d))]
+    with ThreadPoolExecutor(2) as ex:
+        list(ex.map(run_group, [g_twse, g_tpex]))
+
     if "tq" not in day:
-        q, names = S.twse_quotes(d)
+        r = res.get("tq")
+        if r == "ERR" or r is None:
+            return "pending"
+        q, names = r
         if q is None:
-            if not is_recent:
+            if recent > 1:
                 CLOSED.add(d)
                 return "closed"
             return "pending"
         day["tq"] = q
-        if (TODAY - parse_ymd(d)).days <= 12:
+        if recent <= 12:
             day["tn"] = names
-        dirty = True
-    steps = [("oq", lambda: S.tpex_quotes(d)), ("ti", lambda: S.twse_inst(d)), ("oi", lambda: S.tpex_inst(d)),
-             ("tm", lambda: S.twse_margin(d)), ("om", lambda: S.tpex_margin(d))]
-    for key, fn in steps:
-        if key in day or key not in parts:
-            continue
-        try:
-            res = fn()
-        except Exception as e:  # noqa: BLE001
-            print(f"  {d} {key} failed: {e}")
-            continue
-        if key == "oq":
-            q, extra = res
-            if q:
-                day["oq"] = q
-                if (TODAY - parse_ymd(d)).days <= 12:
-                    day["on"], day["os"] = extra[0], extra[1]
-                dirty = True
-        elif res:
-            day[key] = res
-            dirty = True
-    if dirty:
+    r = res.get("oq")
+    if r and r != "ERR" and r[0]:
+        day["oq"] = r[0]
+        if recent <= 12:
+            day["on"], day["os"] = r[1][0], r[1][1]
+    for key in ("ti", "oi", "tm", "om"):
+        r = res.get(key)
+        if r and r != "ERR":
+            day[key] = r
+    if res:
         save_day(d, day)
     return "ok"
 
@@ -377,19 +386,38 @@ def backfill():
     mark("歷史行情與法人回補", True, len(have), f"{have[0] if have else '-'} ~ {have[-1] if have else '-'}")
 
 
+def step(name):
+    import time
+    print(f"\n=== {name}（已執行 {int((time.time() - T0) / 60)} 分）===", flush=True)
+
+
 def main():
+    step("最新交易日")
     got = latest_days()
     mark("每日收盤行情／三大法人／融資融券（證交所、櫃買中心）", bool(got), len(got), f"最新交易日 {got[0] if got else '無'}")
+    step("本益比與淨值")
     step_pe()
     step_nav()
     if not LIGHT:
+        step("ETF 清單與規格")
         step_etf_meta()
+        step("除權息與配息")
         step_corp_actions()
+        step("個股基本面")
         step_fundamentals()
+        step("集保")
         step_tdcc()
-        step_sitca()
+        step("投信投顧公會（背景）＋歷史回補")
+        th = threading.Thread(target=step_sitca, daemon=True)
+        th.start()
         backfill()
+        th.join(timeout=max(60, (MAX_MINUTES - 12) * 60 - (__import__("time").time() - T0)))
+    for h, (n, sec, by) in sorted(STATS.items()):
+        print(f"[stats] {h}: {n} 次，平均 {sec / n:.1f}s，共 {by / 1e6:.1f}MB")
+    if HOST_DOWN:
+        mark("無法連線的主機", False, len(HOST_DOWN), "、".join(sorted(HOST_DOWN)))
     prev = load("status.json", {}) or {}
+    prev.pop("無法連線的主機", None)
     prev.update(STATUS)
     save("status.json", prev)
 

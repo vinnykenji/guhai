@@ -37,8 +37,15 @@ def out_of_time(margin_min=0):
     return (time.time() - T0) / 60 > MAX_MINUTES - margin_min
 
 
-def http(url, method="GET", data=None, tries=3, timeout=90, headers=None):
+STATS = {}           # 主機 -> [請求數, 總秒數, 總位元組]
+_fails = {}          # 主機連續失敗次數
+HOST_DOWN = set()    # 本次執行內視為無法連線的主機（快速失敗，不再逐一重試）
+
+
+def http(url, method="GET", data=None, tries=3, timeout=60, headers=None):
     host = urlparse(url).netloc
+    if host in HOST_DOWN:
+        raise RuntimeError(f"{host} 本次執行已判定無法連線，略過")
     gap = GAP.get(host, 1.5)
     err = None
     for i in range(tries):
@@ -46,15 +53,27 @@ def http(url, method="GET", data=None, tries=3, timeout=90, headers=None):
         if wait > 0:
             time.sleep(wait)
         try:
-            r = _session.request(method, url, data=data, timeout=timeout, headers=headers)
+            t_req = time.time()
+            r = _session.request(method, url, data=data, timeout=(15, timeout), headers=headers)
             _last[host] = time.time()
+            dt_req = _last[host] - t_req
+            STATS[host] = [STATS.get(host, [0, 0, 0])[0] + 1, STATS.get(host, [0, 0, 0])[1] + dt_req, STATS.get(host, [0, 0, 0])[2] + len(r.content)]
+            if dt_req > 8:
+                print(f"  [slow] {dt_req:.0f}s {len(r.content) // 1024}KB {url[:110]}", flush=True)
             if r.status_code == 200 and r.content:
+                _fails[host] = 0
                 return r
             err = f"HTTP {r.status_code}"
+            if r.status_code in (403, 404):
+                break
         except Exception as e:  # noqa: BLE001
             _last[host] = time.time()
-            err = f"{type(e).__name__}: {e}"
-        time.sleep(4 * (i + 1))
+            err = f"{type(e).__name__}: {str(e)[:120]}"
+        time.sleep(3 * (i + 1))
+    _fails[host] = _fails.get(host, 0) + 1
+    if _fails[host] >= 4:
+        HOST_DOWN.add(host)
+        print(f"[host down] {host}：連續 {_fails[host]} 次失敗（{err}）", flush=True)
     raise RuntimeError(f"{url} -> {err}")
 
 
