@@ -18,11 +18,13 @@ from common import ROOT, STORE, TZ, day_list, load, load_day, parse_ymd, r2  # n
 
 DIST = Path(os.environ.get("GUHAI_DIST", ROOT / "dist"))
 MAX_DAYS = int(os.environ.get("SERIES_DAYS", "560"))
+# 上市、上櫃與代碼表對同一產業的叫法不一，統一成上市的名稱，產業比較與穿透才不會拆成兩列
+IND_ALIAS = {"金融保險": "金融保險業", "金融業": "金融保險業", "農業科技": "農業科技業"}
 VERSION = "1.3"
 
 IND = {"01": "水泥工業", "02": "食品工業", "03": "塑膠工業", "04": "紡織纖維", "05": "電機機械", "06": "電器電纜",
        "08": "玻璃陶瓷", "09": "造紙工業", "10": "鋼鐵工業", "11": "橡膠工業", "12": "汽車工業", "14": "建材營造",
-       "15": "航運業", "16": "觀光餐旅", "17": "金融保險", "18": "貿易百貨", "19": "綜合", "20": "其他",
+       "15": "航運業", "16": "觀光餐旅", "17": "金融保險業", "18": "貿易百貨", "19": "綜合", "20": "其他",
        "21": "化學工業", "22": "生技醫療業", "23": "油電燃氣業", "24": "半導體業", "25": "電腦及週邊設備業",
        "26": "光電業", "27": "通信網路業", "28": "電子零組件業", "29": "電子通路業", "30": "資訊服務業",
        "31": "其他電子業", "32": "文化創意業", "33": "農業科技業", "34": "電子商務", "35": "綠能環保",
@@ -778,7 +780,7 @@ def main():
         ADJ[code] = {"lc": lc, "splitf": splitf, "gaps": gaps}
         c, n = s["c"], len(s["c"])
         info = company.get(code, {})
-        ind = "ETF" if code in etf_set else (ind_names.get(code) or IND.get(info.get("ind", ""), "") or "其他／未分類")
+        ind = "ETF" if code in etf_set else IND_ALIAS.get(*[ind_names.get(code) or IND.get(info.get("ind", ""), "") or "其他／未分類"] * 2)
         if code not in etf_set and re.match(r"^\d{4}[A-Z]$", code):
             ind = "特別股"
         ma20, ma60 = sma(c, 20)[-1] if n >= 20 else None, sma(c, 60)[-1] if n >= 60 else None
@@ -938,7 +940,8 @@ def main():
         if scode in M:
             return M[scode]["ind"]
         i = company.get(scode, {}).get("ind", "")
-        return ind_names.get(scode) or IND.get(i) or None
+        x = ind_names.get(scode) or IND.get(i) or None
+        return IND_ALIAS.get(x, x)
 
     etf_rows, cal_up, cal_proj, cal_cash = [], [], [], {}
     for code in etf_codes:
