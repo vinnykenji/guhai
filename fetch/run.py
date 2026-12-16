@@ -512,6 +512,14 @@ def backfill():
         if n % 20 == 0:
             save("closed.json", sorted(CLOSED))
             print(f"backfill: {n} 天，目前 {d}", flush=True)
+    # 補行交易日（2018 年以前偶有週六交易）：以大盤指數歷史裡的實際交易日為準，補上平日迴圈沒走到的日子
+    ix = load("index.json", {}) or {}
+    for d in sorted(set(ix.get("T", {})) - set(day_list()), reverse=True):
+        age = (TODAY - parse_ymd(d)).days
+        if age > BACKFILL_DAYS or age <= 2 or used() > 0.9:
+            continue
+        update_day(d, {"oq"} | ({"ti", "oi"} if age <= FULL_DAYS else set()))
+        print(f"backfill: 補行交易日 {d}", flush=True)
     save("closed.json", sorted(CLOSED))
     have = day_list()
     mark("歷史行情與法人回補", True, len(have), f"{have[0] if have else '-'} ~ {have[-1] if have else '-'}")

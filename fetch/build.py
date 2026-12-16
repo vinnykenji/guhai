@@ -1,4 +1,5 @@
 """把 store/ 的累積資料建成網站用的靜態 JSON（dist/data）。不連網。"""
+import bisect
 import datetime as dt
 import difflib
 import json
@@ -99,6 +100,18 @@ def macd_hist(c):
 
 def ret(c, n):
     return None if len(c) <= n or not c[-1 - n] else (c[-1] / c[-1 - n] - 1) * 100
+
+
+def ret_cal(dts, c, n, cal):
+    """近 n 個交易日報酬，基準日取「共同交易日曆」往前 n 日（每檔都對同一天），
+    該檔在基準日沒成交（分割前暫停交易、冷門標的）就用基準日之前最近一筆；基準日時還沒上市 → None。
+    不用各檔自己的第 n 筆，否則暫停交易過的標的基準日會比別人早幾天，同指數的 ETF 會差出好幾個百分點。"""
+    if len(cal) <= n or not c:
+        return None
+    j = bisect.bisect_right(dts, cal[-1 - n]) - 1
+    if j < 0 or not c[j]:
+        return None
+    return (c[-1] / c[j] - 1) * 100
 
 
 def vola(c, n=20):
@@ -795,8 +808,9 @@ def main():
         m = dict(code=code, name=names[code][0], m=market[code], etf=1 if code in etf_set else 0, ind=ind, c=raw_c, chg=raw_chg,
                  chgp=r2(raw_chg / (raw_c - raw_chg) * 100) if (raw_chg is not None and raw_c - raw_chg) else None,
                  vol=s["v"][-1], val=r2(s["val"][-1] / 1e8, 2), cap=r2(cap, 1),
-                 r5=r2(ret(lc, 5)), r20=r2(ret(lc, 20)), r60=r2(ret(lc, 60)), r120=r2(ret(lc, 120)), r250=r2(ret(lc, 250)),
-                 r750=r2(ret(lc, 750)), r1250=r2(ret(lc, 1250)), ln=len(lc), gaps=len(gaps),
+                 r5=r2(ret_cal(lg["d"], lc, 5, days)), r20=r2(ret_cal(lg["d"], lc, 20, days)), r60=r2(ret_cal(lg["d"], lc, 60, days)),
+                 r120=r2(ret_cal(lg["d"], lc, 120, days)), r250=r2(ret_cal(lg["d"], lc, 250, days)),
+                 r750=r2(ret_cal(lg["d"], lc, 750, days)), r1250=r2(ret_cal(lg["d"], lc, 1250, days)), ln=len(lc), gaps=len(gaps),
                  ma20=px(ma20), ma60=px(ma60), rsi=r2(rsi(c), 1), k=r2(kk, 1), d=r2(dd, 1), macdh=r2(macd_hist(c), 3),
                  volr=r2(s["v"][-1] / v20, 2) if v20 else None, f5=f5 if has_inst else None, t5=t5 if has_inst else None,
                  d5=d5 if has_inst else None, i5=i5 if has_inst else None, i20=i20 if has_inst else None,
